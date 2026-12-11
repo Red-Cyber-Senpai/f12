@@ -1,11 +1,11 @@
-from src.adaptation.drift_detector import DriftReport, MultiSignalDriftDetector, compute_psi
-from src.adaptation.adaptation_engine import AdaptationEngine
-from src.adaptation.replay_simulator import ReplaySimulator
+"""Adaptation package (drift detection and self-evolving adaptation engine)."""
+
+from src.adaptation.adaptation_engine import run_adaptation, select_strategy
+from src.adaptation.drift_detector import compute_psi, detect_drift
 
 __all__ = [
-    "DriftReport",
-    "MultiSignalDriftDetector",
     "compute_psi",
-    "AdaptationEngine",
-    "ReplaySimulator",
+    "detect_drift",
+    "run_adaptation",
+    "select_strategy",
 ]
