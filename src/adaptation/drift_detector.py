@@ -1,34 +1,37 @@
-from dataclasses import dataclass, field, asdict
-from typing import Any, Dict, List, Sequence
+"""Error and covariate drift detector (A2.5 / C6)."""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+from typing import Any, Sequence
+
 import numpy as np
 import pandas as pd
-from scipy.stats import ks_2samp
+
+from src.contracts.adaptation import (
+    CovariateDriftEvent,
+    DriftReport,
+    SeriesDriftEvent,
+    validate_drift_report,
+)
+
+DEFAULT_PSI_COLUMNS: tuple[str, ...] = (
+    "oil_price",
+    "transactions",
+    "temp_max_c",
+    "precip_mm",
+    "search_index",
+    "onpromotion",
+)
 
 
-@dataclass
-class DriftReport:
-    drift_detected: bool
-    severity: str  # "Normal" | "Warning" | "Drift Detected"
-    adwin_triggered: bool
-    page_hinkley_triggered: bool
-    rolling_wape_triggered: bool
-    covariate_psi_max: float
-    drifted_features: List[str] = field(default_factory=list)
-    psi_by_feature: Dict[str, float] = field(default_factory=dict)
-    ks_pvalues: Dict[str, float] = field(default_factory=dict)
-    trigger_dates: List[str] = field(default_factory=list)
-    reason: str = "Within normal operating thresholds"
-
-    def to_dict(self) -> Dict[str, Any]:
-        return asdict(self)
-
-
-def compute_psi(baseline: Sequence[float], current: Sequence[float], bins: int = 10) -> float:
-    base = np.asarray(baseline, dtype=float)
-    curr = np.asarray(current, dtype=float)
+def compute_psi(baseline: Sequence[float] | np.ndarray, current: Sequence[float] | np.ndarray, bins: int = 10) -> float:
+    """Compute Population Stability Index (PSI) between baseline and current arrays."""
+    base = np.asarray(baseline, dtype=np.float64)
+    curr = np.asarray(current, dtype=np.float64)
     base = base[~np.isnan(base)]
     curr = curr[~np.isnan(curr)]
-    if len(base) < 5 or len(curr) < 5 or np.std(base) == 0:
+    if len(base) < 5 or len(curr) < 5 or np.std(base) == 0.0:
         return 0.0
 
     quantiles = np.linspace(0.0, 1.0, bins + 1)
@@ -47,127 +50,159 @@ def compute_psi(baseline: Sequence[float], current: Sequence[float], bins: int =
     return float(np.sum((curr_pct - base_pct) * np.log(curr_pct / base_pct)))
 
 
-class MultiSignalDriftDetector:
-    """
-    Combines concept/error drift (ADWIN + Page-Hinkley + rolling WAPE ratio)
-    with market-trend covariate drift (PSI + KS test).
-    """
+def detect_drift(
+    errors: pd.DataFrame,
+    panel: pd.DataFrame,
+    as_of: date,
+    config: dict[str, Any] | None = None,
+) -> DriftReport:
+    """Detect per-series error drift (ADWIN + Page-Hinkley) and covariate PSI drift."""
+    from river.drift import ADWIN, PageHinkley
 
-    def __init__(
-        self,
-        adwin_delta: float = 0.002,
-        wape_spike_ratio: float = 1.25,
-        psi_threshold: float = 0.20,
-        ks_alpha: float = 0.01,
-    ):
-        self.adwin_delta = adwin_delta
-        self.wape_spike_ratio = wape_spike_ratio
-        self.psi_threshold = psi_threshold
-        self.ks_alpha = ks_alpha
+    cfg = config or {}
+    share_thresh = float(cfg.get("share_series_drifting_threshold", 0.10))
+    psi_thresh = float(cfg.get("covariate_psi_threshold", 0.25))
+    recent_days = int(cfg.get("recent_window_days", 28))
+    baseline_days = int(cfg.get("baseline_window_days", 180))
+    adwin_delta = float(cfg.get("adwin_delta", 0.002))
+    ph_min_instances = int(cfg.get("ph_min_instances", 10))
+    ph_delta = float(cfg.get("ph_delta", 0.005))
+    ph_threshold = float(cfg.get("ph_threshold", 20.0))
+    psi_columns: Sequence[str] = cfg.get("psi_columns", DEFAULT_PSI_COLUMNS)
 
-    def evaluate(
-        self,
-        daily_metrics_df: pd.DataFrame,
-        baseline_features_df: pd.DataFrame | None = None,
-        current_features_df: pd.DataFrame | None = None,
-        monitor_columns: Sequence[str] = (
-            "onpromotion",
-            "dcoilwtico",
-            "weather_temp_anomaly_lag1",
-            "weather_precip_sum_lag1",
-            "news_tone_lag1",
-            "search_interest_lag1",
-        ),
-    ) -> DriftReport:
-        from river.drift import ADWIN, PageHinkley
+    as_of_date = pd.Timestamp(as_of).date()
+    recent_start = as_of_date - timedelta(days=recent_days)
+    baseline_start = recent_start - timedelta(days=baseline_days)
 
-        adwin = ADWIN(delta=self.adwin_delta)
-        ph = PageHinkley(min_instances=5, delta=0.005, threshold=20.0)
+    # Filter strictly to date <= as_of (no future leakage)
+    err_work = errors.copy()
+    err_work["_date"] = pd.to_datetime(err_work["date"]).dt.date
+    err_work = err_work[err_work["_date"] <= as_of_date].sort_values(["series_id", "_date"])
 
-        adwin_triggered = False
-        ph_triggered = False
-        trigger_dates: List[str] = []
+    model_version = (
+        str(err_work["model_version"].iloc[0])
+        if ("model_version" in err_work.columns and not err_work.empty)
+        else "unknown"
+    )
 
-        ordered = daily_metrics_df.sort_values("date").reset_index(drop=True)
-        wape_col = "wape" if "wape" in ordered.columns else "WAPE"
-        mae_col = "mae" if "mae" in ordered.columns else "MAE"
+    evaluated_series: set[str] = set()
+    drifting_series: set[str] = set()
+    series_drift: list[SeriesDriftEvent] = []
 
-        for row in ordered.itertuples(index=False):
-            val = float(getattr(row, wape_col))
-            adwin.update(val)
-            ph.update(val)
-            dt_str = str(getattr(row, "date"))[:10]
-            if adwin.drift_detected:
-                adwin_triggered = True
-                if dt_str not in trigger_dates:
-                    trigger_dates.append(dt_str)
-            if ph.drift_detected:
-                ph_triggered = True
-                if dt_str not in trigger_dates:
-                    trigger_dates.append(dt_str)
+    for sid, grp in err_work.groupby("series_id", sort=False):
+        sid_str = str(sid)
+        evaluated_series.add(sid_str)
 
-        rolling_wape_triggered = False
-        if len(ordered) >= 6:
-            baseline_wape = float(ordered[wape_col].iloc[: max(3, len(ordered) // 2)].mean())
-            recent_wape = float(ordered[wape_col].iloc[-3:].mean())
-            if baseline_wape > 0 and recent_wape >= baseline_wape * self.wape_spike_ratio:
-                rolling_wape_triggered = True
-                last_dt = str(ordered["date"].iloc[-1])[:10]
-                if last_dt not in trigger_dates:
-                    trigger_dates.append(last_dt)
-
-        psi_by_feature: Dict[str, float] = {}
-        ks_pvalues: Dict[str, float] = {}
-        drifted_features: List[str] = []
-
-        if baseline_features_df is not None and current_features_df is not None:
-            for col in monitor_columns:
-                if col in baseline_features_df.columns and col in current_features_df.columns:
-                    b = pd.to_numeric(baseline_features_df[col], errors="coerce").dropna().to_numpy()
-                    c = pd.to_numeric(current_features_df[col], errors="coerce").dropna().to_numpy()
-                    psi = compute_psi(b, c)
-                    psi_by_feature[col] = round(psi, 4)
-                    pval = 1.0
-                    if len(b) >= 5 and len(c) >= 5:
-                        pval = float(ks_2samp(b, c).pvalue)
-                    ks_pvalues[col] = round(pval, 6)
-                    if psi >= self.psi_threshold or (psi >= 0.10 and pval < self.ks_alpha):
-                        drifted_features.append(col)
-
-        max_psi = max(psi_by_feature.values()) if psi_by_feature else 0.0
-        error_drift = adwin_triggered or ph_triggered or rolling_wape_triggered
-        cov_drift = len(drifted_features) > 0
-
-        if error_drift and cov_drift:
-            severity = "Drift Detected"
-            reason = f"Error drift ({'ADWIN' if adwin_triggered else 'Rolling WAPE/PH'}) + Covariate drift ({', '.join(drifted_features)})"
-        elif error_drift:
-            severity = "Drift Detected"
-            reasons = []
-            if adwin_triggered:
-                reasons.append("ADWIN error shift")
-            if ph_triggered:
-                reasons.append("Page-Hinkley error shift")
-            if rolling_wape_triggered:
-                reasons.append("3-day rolling WAPE deterioration")
-            reason = " + ".join(reasons)
-        elif cov_drift:
-            severity = "Warning"
-            reason = f"Market-trend covariate shift detected (PSI={max_psi:.3f} on {', '.join(drifted_features)})"
-        else:
-            severity = "Normal"
-            reason = "Error stream and covariate distributions stable"
-
-        return DriftReport(
-            drift_detected=error_drift or max_psi >= self.psi_threshold,
-            severity=severity,
-            adwin_triggered=adwin_triggered,
-            page_hinkley_triggered=ph_triggered,
-            rolling_wape_triggered=rolling_wape_triggered,
-            covariate_psi_max=round(max_psi, 4),
-            drifted_features=drifted_features,
-            psi_by_feature=psi_by_feature,
-            ks_pvalues=ks_pvalues,
-            trigger_dates=trigger_dates,
-            reason=reason,
+        daily = grp.groupby("_date", as_index=False).agg(
+            wql=("wql", "mean"),
+            q50=("q50", "mean"),
+            y=("y", "mean"),
         )
+        daily["bias"] = daily["q50"] - daily["y"]
+
+        adwin = ADWIN(delta=adwin_delta)
+        ph = PageHinkley(
+            min_instances=ph_min_instances,
+            delta=ph_delta,
+            threshold=ph_threshold,
+        )
+
+        adwin_hit_date: date | None = None
+        ph_hit_date: date | None = None
+        wql_vals = daily["wql"].to_numpy(dtype=np.float64)
+        bias_vals = daily["bias"].to_numpy(dtype=np.float64)
+        dates = daily["_date"].tolist()
+
+        for d_val, wql_v, bias_v in zip(dates, wql_vals, bias_vals):
+            adwin.update(float(wql_v))
+            if adwin.drift_detected and d_val > recent_start:
+                adwin_hit_date = d_val
+
+            ph.update(float(bias_v))
+            if ph.drift_detected and d_val > recent_start:
+                ph_hit_date = d_val
+
+        if adwin_hit_date is not None:
+            drifting_series.add(sid_str)
+            recent_wql = float(np.mean(wql_vals[-min(len(wql_vals), 7) :]))
+            base_wql = float(np.mean(wql_vals[: max(1, len(wql_vals) - 7)]))
+            severity = max(0.0, recent_wql - base_wql)
+            series_drift.append(
+                SeriesDriftEvent(
+                    series_id=sid_str,
+                    detector="adwin_wql",
+                    detected_on=adwin_hit_date.isoformat(),
+                    severity=round(severity, 4),
+                )
+            )
+
+        if ph_hit_date is not None:
+            drifting_series.add(sid_str)
+            recent_bias = float(np.mean(np.abs(bias_vals[-min(len(bias_vals), 7) :])))
+            base_bias = float(np.mean(np.abs(bias_vals[: max(1, len(bias_vals) - 7)])))
+            severity = max(0.0, recent_bias - base_bias)
+            series_drift.append(
+                SeriesDriftEvent(
+                    series_id=sid_str,
+                    detector="page_hinkley_bias",
+                    detected_on=ph_hit_date.isoformat(),
+                    severity=round(severity, 4),
+                )
+            )
+
+    share_series_drifting = (
+        float(len(drifting_series) / len(evaluated_series))
+        if evaluated_series
+        else 0.0
+    )
+
+    # Covariate PSI drift
+    pan_work = panel.copy()
+    pan_work["_date"] = pd.to_datetime(pan_work["date"]).dt.date
+    pan_work = pan_work[pan_work["_date"] <= as_of_date]
+
+    recent_pan = pan_work[
+        (pan_work["_date"] > recent_start) & (pan_work["_date"] <= as_of_date)
+    ]
+    baseline_pan = pan_work[
+        (pan_work["_date"] > baseline_start) & (pan_work["_date"] <= recent_start)
+    ]
+
+    covariate_drift: list[CovariateDriftEvent] = []
+    for col in psi_columns:
+        if col in pan_work.columns:
+            psi_val = compute_psi(
+                baseline_pan[col].to_numpy(dtype=np.float64),
+                recent_pan[col].to_numpy(dtype=np.float64),
+            )
+            covariate_drift.append(
+                CovariateDriftEvent(column=col, psi=round(psi_val, 4))
+            )
+
+    reasons: list[str] = []
+    if share_series_drifting > share_thresh:
+        reasons.append(f"share_series_drifting>{share_thresh:.2f}")
+    if any(c.psi > psi_thresh for c in covariate_drift):
+        reasons.append(f"covariate_psi>{psi_thresh:.2f}")
+
+    trigger = len(reasons) > 0
+    trigger_reason = "; ".join(reasons) if reasons else "none"
+
+    report = DriftReport(
+        as_of=as_of_date.isoformat(),
+        model_version=model_version,
+        series_drift=series_drift,
+        covariate_drift=covariate_drift,
+        share_series_drifting=round(share_series_drifting, 4),
+        trigger=trigger,
+        trigger_reason=trigger_reason,
+    )
+    validate_drift_report(report)
+    return report
+
+
+class MultiSignalDriftDetector:
+    """Legacy stub kept for backwards compatibility with src.adaptation.__init__."""
+
+
+__all__ = ["DEFAULT_PSI_COLUMNS", "MultiSignalDriftDetector", "compute_psi", "detect_drift"]
