@@ -1,314 +1,186 @@
-import os
-from pathlib import Path
-import pickle
-from typing import Any, Dict, List, Optional, Sequence
+"""LightGBM direct multi-horizon quantile forecaster (C2/C3)."""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+from typing import Any, Sequence
+
 import numpy as np
 import pandas as pd
 
-from src.forecasting.base import QuantileForecast
-
-PROJECT_ROOT = Path(
-    os.environ.get("F12_PROJECT_ROOT", Path(__file__).resolve().parents[2])
+from src.contracts.forecasting import HORIZON, validate_forecast_frame
+from src.forecasting.base import BaseForecaster
+from src.forecasting.features import (
+    FEATURE_SIGNAL_SOURCE,
+    STATIC_COLS,
+    build_direct_features,
 )
 
-CATEGORICAL_COLUMNS: List[str] = ["store_nbr", "family", "cluster", "type"]
-
-EXOGENOUS_PARQUET_COLUMNS: List[str] = [
-    "dcoilwtico",
-    "transactions",
-    "holiday_count",
-    "has_holiday",
-    "has_event",
-    "has_additional",
-    "has_transfer",
-    "has_bridge",
-    "has_work_day",
-]
-
-EXTERNAL_SIGNAL_COLUMNS: List[str] = [
-    "weather_temp_mean_lag1",
-    "weather_precip_sum_lag1",
-    "weather_wind_max_lag1",
-    "weather_temp_anomaly_lag1",
-    "weather_heavy_rain_lag1",
-    "news_volume_lag1",
-    "news_tone_lag1",
-    "search_interest_lag1",
-]
-
-FULL_V3_FEATURES: List[str] = [
-    "store_nbr",
-    "family",
-    "onpromotion",
-    "cluster",
-    "type",
-    "day_of_week",
-    "day_of_month",
-    "day_of_year",
-    "week_of_year",
-    "month",
-    "quarter",
-    "year",
-    "is_weekend",
-    "is_month_start",
-    "is_month_end",
-    "lag_1",
-    "lag_7",
-    "lag_14",
-    "lag_28",
-    "rolling_mean_7",
-    "rolling_mean_28",
-    *EXOGENOUS_PARQUET_COLUMNS,
-    *EXTERNAL_SIGNAL_COLUMNS,
-]
+DEFAULT_QUANTILES: tuple[float, float, float] = (0.1, 0.5, 0.9)
 
 
-def prepare_training_frame(
-    df: pd.DataFrame, external_signals: Optional[pd.DataFrame] = None
-) -> pd.DataFrame:
-    """Build lag/rolling + exogenous + lagged external signal features without leakage."""
-    work = df.sort_values(["store_nbr", "family", "date"]).copy()
-    work["date"] = pd.to_datetime(work["date"]).dt.normalize()
+class LGBMQuantileForecaster(BaseForecaster):
+    """Direct multi-horizon LightGBM quantile forecaster (q10/q50/q90)."""
 
-    if external_signals is not None and not external_signals.empty:
-        ext = external_signals.copy()
-        ext["date"] = pd.to_datetime(ext["date"]).dt.normalize()
-        work = work.merge(ext, on=["date", "city"], how="left")
-
-    grp = work.groupby(["store_nbr", "family"], observed=True)["unit_sales"]
-    work["lag_1"] = grp.shift(1)
-    work["lag_7"] = grp.shift(7)
-    work["lag_14"] = grp.shift(14)
-    work["lag_28"] = grp.shift(28)
-    work["rolling_mean_7"] = grp.transform(lambda s: s.shift(1).rolling(7).mean())
-    work["rolling_mean_28"] = grp.transform(lambda s: s.shift(1).rolling(28).mean())
-
-    # Causal forward-fill on transactions/oil per series if missing
-    if "transactions" in work.columns:
-        work["transactions"] = (
-            work.groupby("store_nbr", observed=True)["transactions"].ffill().fillna(0.0)
-        )
-    for col in EXOGENOUS_PARQUET_COLUMNS + EXTERNAL_SIGNAL_COLUMNS:
-        if col not in work.columns:
-            work[col] = 0.0
-        work[col] = pd.to_numeric(work[col], errors="coerce").fillna(0.0)
-
-    work = work.dropna(
-        subset=["lag_1", "lag_7", "lag_14", "lag_28", "rolling_mean_7", "rolling_mean_28"]
-    ).copy()
-    return work
-
-
-class LGBMQuantileForecaster:
-    """Full-feature LightGBM quantile suite (Q10 / Q50 / Q90) with recursive multi-horizon support."""
+    name: str = "lgbm_quantile"
 
     def __init__(
         self,
-        model_id: str = "lgbm_quantile_v3",
-        models: Optional[Dict[str, Any]] = None,
-        categories_map: Optional[Dict[str, List[Any]]] = None,
-        feature_names: Optional[List[str]] = None,
-    ):
-        self.model_id = model_id
-        self.models = models or {}
-        self.categories_map = categories_map or {}
-        self.feature_names = feature_names or list(FULL_V3_FEATURES)
+        version: str = "lgbm-quantile-v1",
+        horizon: int = HORIZON,
+        quantiles: tuple[float, float, float] = DEFAULT_QUANTILES,
+        dropped_signal_sources: Sequence[str] | None = None,
+        cutoff_stride: int = 7,
+        max_train_cutoffs: int = 8,
+        **lgbm_kwargs: Any,
+    ) -> None:
+        self.version = version
+        self.horizon = horizon
+        self.quantiles = quantiles
+        self.dropped_signal_sources = tuple(dropped_signal_sources or ())
+        self.cutoff_stride = cutoff_stride
+        self.max_train_cutoffs = max_train_cutoffs
+        self.lgbm_params: dict[str, Any] = {
+            "n_estimators": 150,
+            "learning_rate": 0.05,
+            "num_leaves": 31,
+            "min_child_samples": 20,
+            "subsample": 0.8,
+            "colsample_bytree": 0.8,
+            "random_state": 42,
+            "n_jobs": 1,
+            "verbose": -1,
+            **lgbm_kwargs,
+        }
+        self._models: dict[float, Any] = {}
+        self._feature_cols: list[str] = []
+        self._cat_categories: dict[str, list[Any]] = {}
 
-    def fit(
-        self,
-        train_df: pd.DataFrame,
-        sample_weight: Optional[Sequence[float]] = None,
-        n_estimators: int = 250,
-        learning_rate: float = 0.06,
-    ) -> "LGBMQuantileForecaster":
-        from lightgbm import LGBMRegressor
+    def _encode_features(self, df: pd.DataFrame, fit: bool) -> pd.DataFrame:
+        X = df[self._feature_cols].copy()
+        for col in self._feature_cols:
+            if col in STATIC_COLS:
+                if fit:
+                    cats = pd.Index(X[col].dropna().unique()).tolist()
+                    self._cat_categories[col] = cats
+                cats = self._cat_categories.get(col, [])
+                X[col] = pd.Categorical(X[col], categories=cats)
+            else:
+                X[col] = pd.to_numeric(X[col], errors="coerce").astype(np.float32)
+        return X
 
-        df = train_df.copy()
-        for col in self.feature_names:
-            if col not in df.columns:
-                df[col] = 0.0
+    def fit(self, panel: pd.DataFrame, train_end: date) -> "LGBMQuantileForecaster":
+        """Train one LightGBM quantile regressor per quantile using only date <= train_end."""
+        import lightgbm as lgb
 
-        self.categories_map = {}
-        for col in CATEGORICAL_COLUMNS:
-            df[col] = df[col].astype("category")
-            self.categories_map[col] = list(df[col].cat.categories)
+        train_end_ts = pd.Timestamp(train_end)
+        train_end_date = train_end_ts.date()
 
-        X = df[self.feature_names].copy()
-        y = df["unit_sales"].to_numpy(dtype=float)
+        work = panel.copy()
+        work["_date_ts"] = pd.to_datetime(work["date"])
+        train_panel = work[work["_date_ts"] <= train_end_ts].copy()
+        if train_panel.empty:
+            raise ValueError("No training data available at or before train_end.")
 
-        self.models = {}
-        for q_label, alpha in [("q10", 0.1), ("q50", 0.5), ("q90", 0.9)]:
-            reg = LGBMRegressor(
+        target_col = "sales" if "sales" in train_panel.columns else "unit_sales"
+        min_date = train_panel["_date_ts"].min().date()
+
+        # Choose direct training cutoffs so cutoff + horizon <= train_end
+        latest_cutoff = train_end_date - timedelta(days=1)
+        earliest_cutoff = min(
+            latest_cutoff,
+            min_date + timedelta(days=min(28, max(1, (latest_cutoff - min_date).days // 2))),
+        )
+
+        cutoffs: list[date] = []
+        cur = latest_cutoff
+        while cur >= earliest_cutoff and len(cutoffs) < self.max_train_cutoffs:
+            cutoffs.append(cur)
+            cur -= timedelta(days=self.cutoff_stride)
+        cutoffs.reverse()
+
+        if not cutoffs:
+            cutoffs = [latest_cutoff]
+
+        target_lookup = train_panel[["series_id", "_date_ts", target_col]].rename(
+            columns={target_col: "_y"}
+        )
+
+        frames: list[pd.DataFrame] = []
+        for c_date in cutoffs:
+            feats = build_direct_features(train_panel, cutoff=c_date, horizon=self.horizon)
+            feats["_date_ts"] = pd.to_datetime(feats["date"])
+            feats = feats[feats["_date_ts"] <= train_end_ts]
+            merged = feats.merge(target_lookup, on=["series_id", "_date_ts"], how="inner")
+            if not merged.empty:
+                frames.append(merged)
+
+        if not frames:
+            raise ValueError("No supervised training rows could be constructed before train_end.")
+
+        train_df = pd.concat(frames, ignore_index=True)
+        dropped = set(self.dropped_signal_sources)
+        excluded_meta = {"series_id", "cutoff", "date", "_date_ts", "_y"}
+        self._feature_cols = [
+            col
+            for col in train_df.columns
+            if col not in excluded_meta
+            and FEATURE_SIGNAL_SOURCE.get(col) not in dropped
+        ]
+
+        X = self._encode_features(train_df, fit=True)
+        y = np.clip(train_df["_y"].to_numpy(dtype=np.float32), 0.0, None)
+
+        self._models = {}
+        for q in self.quantiles:
+            model = lgb.LGBMRegressor(
                 objective="quantile",
-                alpha=alpha,
-                n_estimators=n_estimators,
-                learning_rate=learning_rate,
-                num_leaves=63,
-                subsample_for_bin=50000,
-                random_state=42,
-                n_jobs=-1,
-                verbose=-1,
+                alpha=q,
+                **self.lgbm_params,
             )
-            reg.fit(X, y, sample_weight=sample_weight)
-            self.models[q_label] = reg
+            model.fit(X, y)
+            self._models[q] = model
 
         return self
 
-    def _encode_row(self, features: Dict[str, Any]) -> pd.DataFrame:
-        row_df = pd.DataFrame([features])[self.feature_names].copy()
-        for col in CATEGORICAL_COLUMNS:
-            cats = self.categories_map.get(col)
-            if cats is not None:
-                row_df[col] = pd.Categorical(row_df[col], categories=cats)
-            else:
-                row_df[col] = row_df[col].astype("category")
-        return row_df
-
-    def build_step_features(
+    def predict(
         self,
-        sales_buffer: List[float],
-        latest_row: pd.Series,
-        target_date: pd.Timestamp,
-        store_nbr: int,
-        family: str,
-        onpromotion: int,
-        ext_row: Optional[Dict[str, float]] = None,
+        panel: pd.DataFrame,
+        cutoff: date,
+        horizon: int = HORIZON,
+        series_ids: Sequence[str] | None = None,
     ) -> pd.DataFrame:
-        arr = np.asarray(sales_buffer, dtype=float)
-        ext_row = ext_row or {}
-        features: Dict[str, Any] = {
-            "store_nbr": store_nbr,
-            "family": family,
-            "onpromotion": int(onpromotion),
-            "cluster": latest_row["cluster"],
-            "type": latest_row["type"],
-            "day_of_week": target_date.dayofweek,
-            "day_of_month": target_date.day,
-            "day_of_year": target_date.dayofyear,
-            "week_of_year": int(target_date.isocalendar().week),
-            "month": target_date.month,
-            "quarter": target_date.quarter,
-            "year": target_date.year,
-            "is_weekend": int(target_date.dayofweek >= 5),
-            "is_month_start": int(target_date.is_month_start),
-            "is_month_end": int(target_date.is_month_end),
-            "lag_1": float(arr[-1]),
-            "lag_7": float(arr[-7]),
-            "lag_14": float(arr[-14]),
-            "lag_28": float(arr[-28]),
-            "rolling_mean_7": float(arr[-7:].mean()),
-            "rolling_mean_28": float(arr[-28:].mean()),
-        }
-        for col in EXOGENOUS_PARQUET_COLUMNS:
-            val = latest_row[col] if col in latest_row.index and pd.notna(latest_row[col]) else 0.0
-            features[col] = float(val)
-        for col in EXTERNAL_SIGNAL_COLUMNS:
-            features[col] = float(ext_row.get(col, 0.0))
+        """Generate C3 quantile forecasts using only rows with date <= cutoff."""
+        if not self._models:
+            raise RuntimeError("LGBMQuantileForecaster must be fitted before calling predict().")
 
-        return self._encode_row(features)
-
-    def predict_quantiles(
-        self,
-        series_df: pd.DataFrame,
-        store_nbr: int,
-        family: str,
-        start_date: str,
-        horizon: int = 16,
-        onpromotion: int = 0,
-        external_signals: Optional[pd.DataFrame] = None,
-    ) -> QuantileForecast:
-        start_ts = pd.to_datetime(start_date).normalize()
-        history = series_df[
-            (series_df["store_nbr"] == store_nbr)
-            & (series_df["family"] == family)
-            & (pd.to_datetime(series_df["date"]) < start_ts)
-        ].sort_values("date")
-
-        if history.empty:
-            raise ValueError("Store and product family combination not found.")
-        if len(history) < 28:
-            raise ValueError("Insufficient historical data for forecasting.")
-
-        sales_buf = history["unit_sales"].to_numpy(dtype=float).tolist()
-        latest = history.iloc[-1]
-        city = str(latest["city"]) if "city" in latest.index else ""
-
-        ext_lookup: Dict[pd.Timestamp, Dict[str, float]] = {}
-        if external_signals is not None and not external_signals.empty and city:
-            sub_ext = external_signals[external_signals["city"] == city]
-            for r in sub_ext.itertuples(index=False):
-                dt = pd.to_datetime(r.date).normalize()
-                ext_lookup[dt] = {
-                    col: float(getattr(r, col, 0.0)) for col in EXTERNAL_SIGNAL_COLUMNS
-                }
-
-        horizon_dates: List[str] = []
-        q10_list: List[float] = []
-        q50_list: List[float] = []
-        q90_list: List[float] = []
-
-        for step in range(horizon):
-            target_dt = start_ts + pd.Timedelta(days=step)
-            ext_row = ext_lookup.get(target_dt, ext_lookup.get(pd.to_datetime(latest["date"]).normalize(), {}))
-            X_step = self.build_step_features(
-                sales_buffer=sales_buf,
-                latest_row=latest,
-                target_date=target_dt,
-                store_nbr=store_nbr,
-                family=family,
-                onpromotion=onpromotion,
-                ext_row=ext_row,
-            )
-            p10 = float(self.models["q10"].predict(X_step)[0])
-            p50 = float(self.models["q50"].predict(X_step)[0])
-            p90 = float(self.models["q90"].predict(X_step)[0])
-
-            p10 = max(0.0, p10)
-            p50 = max(p10, p50)
-            p90 = max(p50, p90)
-
-            horizon_dates.append(target_dt.strftime("%Y-%m-%d"))
-            q10_list.append(p10)
-            q50_list.append(p50)
-            q90_list.append(p90)
-            sales_buf.append(p50)
-
-        return QuantileForecast(
-            store_nbr=store_nbr,
-            family=family,
-            horizon_dates=horizon_dates,
-            point=list(q50_list),
-            q10=q10_list,
-            q50=q50_list,
-            q90=q90_list,
-            model_id=self.model_id,
-            metadata={"features_used": len(self.feature_names)},
-        ).enforce_monotonicity()
-
-    def save(self, path: Optional[Path] = None) -> Path:
-        target = path or (
-            PROJECT_ROOT / "models" / "forecasting" / f"{self.model_id}.pkl"
+        feats = build_direct_features(
+            panel, cutoff=cutoff, horizon=horizon, series_ids=series_ids
         )
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with open(target, "wb") as f:
-            pickle.dump(
-                {
-                    "model_id": self.model_id,
-                    "models": self.models,
-                    "categories_map": self.categories_map,
-                    "feature_names": self.feature_names,
-                },
-                f,
-            )
-        return target
+        X = self._encode_features(feats, fit=False)
 
-    @classmethod
-    def load(cls, path: Path) -> "LGBMQuantileForecaster":
-        with open(path, "rb") as f:
-            payload = pickle.load(f)
-        return cls(
-            model_id=payload["model_id"],
-            models=payload["models"],
-            categories_map=payload["categories_map"],
-            feature_names=payload["feature_names"],
+        preds = np.column_stack(
+            [self._models[q].predict(X) for q in self.quantiles]
         )
+        preds = np.clip(preds, 0.0, None)
+        preds = np.sort(preds, axis=1)
+
+        out = pd.DataFrame(
+            {
+                "series_id": feats["series_id"],
+                "cutoff": feats["cutoff"],
+                "date": feats["date"],
+                "horizon_step": feats["horizon_step"].astype(np.int16),
+                "model_name": self.name,
+                "model_version": self.version,
+                "q10": preds[:, 0].astype(np.float32),
+                "q50": preds[:, 1].astype(np.float32),
+                "q90": preds[:, 2].astype(np.float32),
+                "mean": preds[:, 1].astype(np.float32),
+            }
+        )
+        validate_forecast_frame(out)
+        return out
+
+
+__all__ = ["LGBMQuantileForecaster"]
