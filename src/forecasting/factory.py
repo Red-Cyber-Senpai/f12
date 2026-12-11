@@ -34,7 +34,7 @@ def build_forecaster(name: str, **kwargs: Any) -> Forecaster:
 
         return ChronosForecaster(**kwargs)
     if name == "chronos_ft":
-        from src.forecasting.chronos_finetune import ChronosFineTunedForecaster
+        from src.training.chronos_finetune import ChronosFineTunedForecaster
 
         return ChronosFineTunedForecaster(**kwargs)
     if name == "timesfm":
