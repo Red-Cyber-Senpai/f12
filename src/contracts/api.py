@@ -1,0 +1,100 @@
+"""C8 (API responses & requests) contract using Pydantic v2."""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+SCHEMA_VERSION = 1
+
+
+class HealthResponse(BaseModel):
+    status: str
+    storage_ok: bool
+    champion: str | None = None
+    latest_run_id: str | None = None
+
+
+class SeriesItem(BaseModel):
+    series_id: str
+    store_nbr: int
+    family: str
+
+
+class HistoryPoint(BaseModel):
+    date: str
+    sales: float
+
+
+class ForecastPoint(BaseModel):
+    date: str
+    horizon_step: int = Field(ge=1)
+    q10: float
+    q50: float
+    q90: float
+
+
+class ForecastResponse(BaseModel):
+    series_id: str
+    model_version: str
+    cutoff: str
+    history: list[HistoryPoint]
+    forecast: list[ForecastPoint]
+
+
+class ContributionItem(BaseModel):
+    feature: str
+    feature_value: float | None = None
+    contribution: float
+    signal_source: str
+    component: str
+
+
+class SourceContribution(BaseModel):
+    signal_source: str
+    contribution: float
+
+
+class ExplainResponse(BaseModel):
+    series_id: str
+    date: str
+    model_version: str
+    base_value: float
+    prediction: float
+    contributions: list[ContributionItem]
+    by_source: list[SourceContribution]
+
+
+class GlobalExplainFeature(BaseModel):
+    feature: str
+    signal_source: str
+    mean_abs_contribution: float
+
+
+class GlobalExplainSource(BaseModel):
+    signal_source: str
+    share: float
+
+
+class GlobalExplainResponse(BaseModel):
+    schema_version: int = SCHEMA_VERSION
+    model_version: str
+    method: str
+    by_feature: list[GlobalExplainFeature]
+    by_source: list[GlobalExplainSource]
+
+
+class AdaptationRunRequest(BaseModel):
+    strategy: Literal["adapter_refit", "lgbm_refit"]
+    as_of: str
+    dry_run: bool = True
+
+
+class AdaptationJobCreated(BaseModel):
+    job_id: str
+
+
+class AdaptationJobStatus(BaseModel):
+    status: str
+    decision: dict[str, Any] | None = None
