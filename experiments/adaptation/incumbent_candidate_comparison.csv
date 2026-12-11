@@ -1,0 +1,3 @@
+Model,MAE,RMSE,WAPE (%),Evaluation_Date,Evaluation_Protocol,Decision
+Incumbent LightGBM,76.61284884750233,235.28584792824608,14.868656205264768,2017-08-01 to 2017-08-15,One-step-ahead,Candidate Accepted (Experimental)
+Candidate LightGBM,70.78914192103542,218.9943353269182,13.738418948297412,2017-08-01 to 2017-08-15,One-step-ahead,Candidate Accepted (Experimental)

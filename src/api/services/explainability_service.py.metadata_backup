@@ -1,0 +1,163 @@
+import pandas as pd
+import numpy as np
+from pathlib import Path
+import sys
+
+PROJECT_ROOT = Path(
+    "/content/drive/MyDrive/F12_Self_Evolving_Retail_Forecasting"
+)
+
+SERVICES_PATH = PROJECT_ROOT / "src" / "api" / "services"
+EXPLAINABILITY_PATH = PROJECT_ROOT / "src" / "explainability"
+
+for path in [SERVICES_PATH, EXPLAINABILITY_PATH]:
+    if str(path) not in sys.path:
+        sys.path.insert(0, str(path))
+
+from api.services.feature_engineering import build_forecast_features
+
+from explainability_engine import (
+    create_shap_explainer,
+    explain_prediction,
+    get_shap_global_importance
+)
+
+from api.services.forecast_service import model, data
+
+FEATURE_NAMES = list(model.feature_name_)
+
+
+def build_features(store_nbr, family, forecast_date, onpromotion=0):
+    """
+    Use the shared forecasting feature builder so that
+    local explanations receive exactly the same input
+    schema and feature values as the forecasting service.
+    """
+    return build_forecast_features(
+        data=data,
+        model=model,
+        store_nbr=store_nbr,
+        family=family,
+        forecast_date=forecast_date,
+        onpromotion=onpromotion
+    )
+
+
+def get_prediction_explanation(
+    store_nbr, family, forecast_date, onpromotion=0
+):
+    X = build_features(
+        store_nbr,
+        family,
+        forecast_date,
+        onpromotion
+    )
+
+    explainer = create_shap_explainer(model)
+    result = explain_prediction(explainer, model, X)
+
+    shap_values = result["shap_values"]
+
+    contributions = pd.DataFrame({
+        "feature": FEATURE_NAMES,
+        "shap_value": shap_values.values[0]
+    })
+
+    contributions["abs_shap"] = contributions["shap_value"].abs()
+    contributions = contributions.sort_values(
+        "abs_shap", ascending=False
+    )
+
+    return {
+        "store_nbr": store_nbr,
+        "family": family,
+        "forecast_date": pd.to_datetime(
+            forecast_date
+        ).strftime("%Y-%m-%d"),
+        "prediction": float(result["predictions"][0]),
+        "base_value": float(
+            np.array(result["base_values"]).flatten()[0]
+        ),
+        "top_features": contributions.head(10)[
+            ["feature", "shap_value"]
+        ].to_dict(orient="records")
+    }
+
+
+def get_global_explanations():
+
+    global_data = data.copy()
+    global_data["date"] = pd.to_datetime(global_data["date"])
+
+    global_data = global_data.sort_values(
+        ["store_nbr", "family", "date"]
+    ).copy()
+
+    grouped = global_data.groupby(
+        ["store_nbr", "family"], observed=True
+    )["unit_sales"]
+
+    global_data["lag_1"] = grouped.shift(1)
+    global_data["lag_7"] = grouped.shift(7)
+    global_data["lag_14"] = grouped.shift(14)
+    global_data["lag_28"] = grouped.shift(28)
+
+    global_data["rolling_mean_7"] = grouped.transform(
+        lambda x: x.shift(1).rolling(7).mean()
+    )
+
+    global_data["rolling_mean_28"] = grouped.transform(
+        lambda x: x.shift(1).rolling(28).mean()
+    )
+
+    global_data = global_data.dropna(
+        subset=[
+            "lag_1", "lag_7", "lag_14", "lag_28",
+            "rolling_mean_7", "rolling_mean_28"
+        ]
+    )
+
+    missing_features = [
+        feature for feature in FEATURE_NAMES
+        if feature not in global_data.columns
+    ]
+
+    if missing_features:
+        raise ValueError(
+            f"Global explanation data is missing model features: "
+            f"{missing_features}"
+        )
+
+    X = global_data[FEATURE_NAMES].sample(
+        min(1000, len(global_data)),
+        random_state=42
+    ).copy()
+
+    categorical_columns = [
+        "store_nbr", "family", "cluster", "type"
+    ]
+    saved_categories = model.booster_.pandas_categorical
+
+    for column, categories in zip(
+        categorical_columns, saved_categories
+    ):
+        if column in X.columns:
+            X[column] = pd.Categorical(
+                X[column],
+                categories=categories
+            )
+
+            if X[column].isna().any():
+                raise ValueError(
+                    f"Unknown categorical values in {column}"
+                )
+
+    explainer = create_shap_explainer(model)
+    shap_result = explainer(X)
+
+    importance = get_shap_global_importance(
+        shap_result,
+        FEATURE_NAMES
+    )
+
+    return importance.head(10).to_dict(orient="records")

@@ -1,0 +1,6 @@
+endpoint,status,mean_ms,median_ms,min_ms,max_ms,requests_per_endpoint,environment
+System status,PASS,1.73,1.69,1.61,2.08,10,Google Colab
+Forecast prediction,PASS,195.6,133.47,126.77,405.05,10,Google Colab
+Inventory recommendation,PASS,786.14,674.36,647.67,1171.01,10,Google Colab
+Monitoring summary,PASS,3.23,3.16,2.88,4.11,10,Google Colab
+Adaptation status,PASS,2.96,2.92,2.8,3.52,10,Google Colab

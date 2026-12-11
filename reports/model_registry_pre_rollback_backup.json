@@ -1,0 +1,19 @@
+{
+    "active_model": "v2_candidate_lightgbm",
+    "previous_model": "v1_incumbent_lightgbm",
+    "models": {
+        "v1_incumbent_lightgbm": {
+            "path": "/content/drive/MyDrive/F12_Self_Evolving_Retail_Forecasting/models/registry/v1_incumbent_lightgbm.pkl",
+            "status": "rollback_available"
+        },
+        "v2_candidate_lightgbm": {
+            "path": "/content/drive/MyDrive/F12_Self_Evolving_Retail_Forecasting/models/registry/v2_candidate_lightgbm.pkl",
+            "status": "experimentally_promoted"
+        }
+    },
+    "promotion_date": "2026-11-30T20:39:52.599384",
+    "promotion_reason": "Candidate outperformed incumbent on MAE, RMSE and WAPE",
+    "relative_wape_improvement": 7.6,
+    "evaluation_protocol": "One-step-ahead",
+    "evaluation_period": "2017-08-01 to 2017-08-15"
+}

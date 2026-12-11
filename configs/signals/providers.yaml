@@ -1,0 +1,28 @@
+# External Signal Providers Configuration (F12)
+# Supports offline/replay mode via F12_OFFLINE=1
+
+providers:
+  oil:
+    enabled: true
+    source: favorita_csv
+    file: oil.csv
+    column: dcoilwtico
+  holidays:
+    enabled: true
+    source: favorita_csv
+    file: holidays_events.csv
+  transactions:
+    enabled: true
+    source: favorita_csv
+    file: transactions.csv
+  weather:
+    enabled: true
+    source: open_meteo
+    endpoint: https://archive-api.open-meteo.com/v1/archive
+    timeout_seconds: 10
+    fallback_on_error: true
+  google_trends:
+    enabled: true
+    source: pytrends
+    timeout_seconds: 10
+    fallback_on_error: true

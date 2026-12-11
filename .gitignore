@@ -1,0 +1,16 @@
+desktop.ini
+__pycache__/
+*.pyc
+*.log
+/data/
+/models/
+*.pkl
+*.pt
+*.safetensors
+.env
+.venv/
+venv/
+dashboard/frontend/dist/
+node_modules/
+.DS_Store
+*.swp

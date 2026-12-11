@@ -1,0 +1,3 @@
+date,MAE,MAE_rolling_3d,trigger_reason,status
+2017-07-29,74.07012551159731,62.87580938645444,Rolling MAE Threshold,Candidate adaptation requested
+2017-07-30,54.94603750441632,67.28332700117922,Rolling MAE Threshold,Candidate adaptation requested

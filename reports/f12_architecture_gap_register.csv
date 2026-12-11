@@ -1,0 +1,17 @@
+Architecture Component,Capability,Status,Evidence,Remaining Work
+Data Engineering,Favorita data ingestion and aggregation,Implemented,"Processed Parquet dataset with 2,436,459 rows and 31 columns",Additional external data source integration
+Signal Engine,"Calendar, promotion, transaction and oil-price features",Implemented,31-column processed dataset,"Social media, search trends, weather and news integration"
+Foundation Forecasting,TimesFM foundation model evaluation,Implemented,TimesFM 2.5 200M evaluated on a 100-series sample,Broader evaluation and deployment integration
+Forecasting,Registry-driven LightGBM forecasting,Implemented,V2 active model with 21 features; live API prediction verified,Broader production-scale validation
+Forecasting,Probabilistic Q10/Q50/Q90 forecasts,Not Implemented,Current API returns point predictions,Quantile forecasting implementation
+Adaptation,Drift monitoring and candidate evaluation,Partially Implemented,"ADWIN experiment, rolling MAE trigger and candidate comparison",Continuous monitoring and robust drift validation
+Adaptation,Model registry and version management,Implemented,V1 and V2 artifacts load successfully from registry,End-to-end live promotion and rollback validation
+Adaptation,Autonomous continual retraining,Not Implemented,Automatic retraining is disabled,Automated retraining and deployment workflow
+Inventory,Safety stock and reorder point calculation,Implemented,Inventory engine with lead-time and service-level assumptions,Validation using actual inventory and supplier records
+Inventory,Cost-aware automated procurement,Partially Implemented,Order recommendations are generated using simulated stock positions,"Real procurement costs, constraints and approval integration"
+Explainability,Local and global SHAP explanations,Implemented,SHAP API verified against the active V2 prediction,Additional explanation evaluation
+Backend,FastAPI module integration,Implemented,Seven live API checks returned HTTP 200,Expanded automated testing
+Frontend,React dashboard and API integration,Partially Implemented,Live backend connectivity and module pages; some illustrative metrics,Replace remaining illustrative values with live API data
+Persistence,Processed dataset persistence,Implemented,Parquet dataset is the active service data source,Formal data versioning and lifecycle management
+Persistence,PostgreSQL integration,Not Implemented,No PostgreSQL integration established by the audit,Database integration if required by deployment architecture
+Persistence,SQLite aggregation database,Needs Investigation,Integer columns stored as BLOB values; not used by current services,Investigate encoding before any reuse

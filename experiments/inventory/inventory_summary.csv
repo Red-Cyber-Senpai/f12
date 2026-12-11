@@ -1,0 +1,4 @@
+inventory_status,priority,sku_store_profiles,total_recommended_units,avg_order_qty
+Critical,High,35,797.0,22.771428571428572
+Healthy,Low,964,2202051.0,2284.2852697095436
+Reorder,Medium,699,3255005.0,4656.659513590844
