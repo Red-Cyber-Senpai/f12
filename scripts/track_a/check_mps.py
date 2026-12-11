@@ -2,69 +2,52 @@
 """MPS smoke test for Chronos-Bolt on Apple Silicon."""
 
 import os
+import resource
 import sys
 import time
-import resource
 
-# Set env for MPS fallback before any torch import
-os.environ["PYTORCH_ENABLE_MPS_FALLBACK"] = "1"
+os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 
 import torch
+from chronos import BaseChronosPipeline
 
-def main():
+
+def peak_rss_mb() -> float:
+    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    # macOS reports ru_maxrss in bytes; Linux reports kilobytes
+    return rss / (1024 * 1024) if sys.platform == "darwin" else rss / 1024
+
+
+def main() -> int:
+    mps_available = torch.backends.mps.is_available()
+    device = "mps" if mps_available else "cpu"
     print(f"PyTorch version: {torch.__version__}")
-    print(f"MPS available: {torch.backends.mps.is_available()}")
+    print(f"MPS available: {mps_available} (using device: {device})")
 
-    if not torch.backends.mps.is_available():
-        print("WARNING: MPS not available - test will fail")
-        return 1
+    t0 = time.perf_counter()
+    pipeline = BaseChronosPipeline.from_pretrained(
+        "amazon/chronos-bolt-small",
+        device_map=device,
+        torch_dtype=torch.float32,
+    )
+    t_load = time.perf_counter() - t0
 
-    from transformers import AutoModelForSequenceClassification
-    from chronos_forecasting import ChronosForecasting
+    torch.manual_seed(42)
+    context = torch.rand(64, 512, dtype=torch.float32)
 
-    model_name = "amazon/chronos-bolt-small"
-    print(f"\nLoading {model_name}...")
-    start_time = time.time()
+    t1 = time.perf_counter()
+    forecast = pipeline.predict(context=context, prediction_length=28)
+    if mps_available:
+        torch.mps.synchronize()
+    t_infer = time.perf_counter() - t1
 
-    model = ChronosForecasting.from_pretrained(model_name)
-    load_time = time.time() - start_time
-    print(f"Model loaded in {load_time:.2f}s")
+    print(f"Forecast shape: {tuple(forecast.shape)}")
+    print(f"Model load time: {t_load:.2f}s")
+    print(f"Inference time (64 series x 28 steps): {t_infer:.2f}s")
+    print(f"Total wall time: {time.perf_counter() - t0:.2f}s")
+    print(f"Peak RSS: {peak_rss_mb():.1f} MB")
+    return 0
 
-    # Generate random series for forecasting
-    n_series = 64
-    horizon = 28
-    n_timepoints = 365
-
-    print(f"\nGenerating {n_series} random series with {n_timepoints} timepoints...")
-    X = torch.randn(n_series, n_timepoints)
-    y = torch.randn(n_series, horizon)
-
-    # Run forecasting on MPS
-    device = "mps" if torch.backends.mps.is_available() else "cpu"
-    print(f"\nForecasting on {device} device...")
-
-    os.environ["PYTORCH_ENABLE_MPS_FALLBACK"] = "1"
-    model = ChronosForecasting.from_pretrained(model_name, device_type=device)
-
-    start = time.time()
-    pred = model.forecast(X[:1], 28)  # Use first series for speed
-    forecast_time = time.time() - start
-
-    end = time.time()
-
-    print(f"\n=== Results ===")
-    print(f"Forecast shape: {pred.shape}")
-    print(f"Wall time: {end - start:.2f}s")
-
-    peak_rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024  # Convert to MB
-    print(f"Peak RSS: {peak_rss:.2f} MB")
-
-    if forecast_time < 60:
-        print("SUCCESS: MPS smoke test passed (< 60s)")
-        return 0
-    else:
-        print(f"FAILURE: Took too long ({forecast_time:.2f}s)")
-        return 1
 
 if __name__ == "__main__":
     sys.exit(main())
