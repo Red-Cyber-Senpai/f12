@@ -1,251 +1,301 @@
-from typing import Any, Dict, List, Optional
+"""Per-family softmax-weighted ensemble router (A2.3)."""
+
+from __future__ import annotations
+
+import json
+from datetime import date, timedelta
+from typing import Any, Sequence
+
 import numpy as np
 import pandas as pd
 
-from src.forecasting.base import BaseForecaster, QuantileForecast
-from src.forecasting.conformal_calibrator import ConformalCalibrator
-from src.forecasting.residual_adapter import CovariateResidualAdapter
+from src.contracts.forecasting import Forecaster, HORIZON, validate_forecast_frame
+from src.forecasting.base import BaseForecaster, resolve_uri
+
+WEIGHTS_FILENAME = "ensemble_weights.json"
 
 
-class EnsembleRouter:
-    """
-    Unified forecasting router supporting individual foundation/tabular models
-    ('timesfm', 'chronos', 'lightgbm') and weighted quantile ensembling ('ensemble').
-    Applies covariate residual adaptation and conformal interval calibration.
-    """
+def _extract_family_map(panel: pd.DataFrame, series_ids: Sequence[str]) -> dict[str, str]:
+    fam_map: dict[str, str] = {}
+    if "family" in panel.columns and "series_id" in panel.columns:
+        sub = panel[["series_id", "family"]].drop_duplicates(subset=["series_id"])
+        for row in sub.itertuples(index=False):
+            fam_map[str(row.series_id)] = str(row.family)
+    for sid in series_ids:
+        if sid not in fam_map:
+            fam_map[sid] = sid.split("__", 1)[1] if "__" in sid else "ALL"
+    return fam_map
+
+
+def _compute_wql(df: pd.DataFrame) -> float:
+    y = df["sales"].to_numpy(dtype=np.float64)
+    q10 = df["q10"].to_numpy(dtype=np.float64)
+    q50 = df["q50"].to_numpy(dtype=np.float64)
+    q90 = df["q90"].to_numpy(dtype=np.float64)
+    losses = []
+    for alpha, q in ((0.1, q10), (0.5, q50), (0.9, q90)):
+        diff = y - q
+        pinball = np.where(diff >= 0, alpha * diff, (alpha - 1.0) * diff)
+        losses.append(2.0 * np.mean(pinball))
+    denom = max(float(np.mean(np.abs(y))), 1e-6)
+    return float(np.mean(losses) / denom)
+
+
+class EnsembleRouter(BaseForecaster):
+    """Per-family softmax-weighted quantile ensemble of C2 Forecasters."""
+
+    name: str = "ensemble"
 
     def __init__(
         self,
-        forecasters: Optional[Dict[str, BaseForecaster]] = None,
-        weights: Optional[Dict[str, float]] = None,
-        adapter: Optional[CovariateResidualAdapter] = None,
-        calibrator: Optional[ConformalCalibrator] = None,
-    ):
-        self.forecasters: Dict[str, BaseForecaster] = forecasters or {}
-        self.weights: Dict[str, float] = weights or {}
-        self.adapter: Optional[CovariateResidualAdapter] = adapter
-        self.calibrator: ConformalCalibrator = calibrator or ConformalCalibrator()
-        self._normalize_weights()
-
-    def _normalize_weights(self) -> None:
-        if not self.forecasters:
-            self.weights = {}
-            return
-        raw = {k: max(0.0, float(self.weights.get(k, 1.0))) for k in self.forecasters}
-        total = sum(raw.values())
-        if total <= 0:
-            equal = 1.0 / len(self.forecasters)
-            self.weights = {k: equal for k in self.forecasters}
+        components: dict[str, Forecaster] | Sequence[Forecaster] | None = None,
+        version: str = "ensemble-v1",
+        temperature: float = 0.05,
+        lookback_windows: int = 3,
+        horizon: int = HORIZON,
+        weights: dict[str, dict[str, float]] | None = None,
+    ) -> None:
+        if components is None:
+            self.components: dict[str, Forecaster] = {}
+        elif isinstance(components, dict):
+            self.components = dict(components)
         else:
-            self.weights = {k: v / total for k, v in raw.items()}
+            self.components = {c.name: c for c in components}
 
-    def update_weights_from_wape(self, wape_by_model: Dict[str, float]) -> Dict[str, float]:
-        inv = {}
-        for name in self.forecasters:
-            w = float(wape_by_model.get(name, 20.0))
-            inv[name] = 1.0 / max(1.0, w)
-        total = sum(inv.values())
-        self.weights = {k: v / total for k, v in inv.items()} if total > 0 else {}
-        return dict(self.weights)
+        self.version = version
+        self.temperature = float(temperature)
+        self.lookback_windows = int(lookback_windows)
+        self.horizon = int(horizon)
+        self.weights: dict[str, dict[str, float]] = weights or {}
+        self.component_versions: dict[str, str] = {
+            k: getattr(v, "version", "unknown") for k, v in self.components.items()
+        }
 
-    def _build_future_covariates(
+    def fit_weights(
         self,
-        series_df: pd.DataFrame,
-        store_nbr: int,
-        family: str,
-        horizon_dates: List[str],
-        onpromotion: int,
-        external_signals: Optional[pd.DataFrame],
-    ) -> pd.DataFrame:
-        sub = series_df[
-            (series_df["store_nbr"] == store_nbr) & (series_df["family"] == family)
-        ].sort_values("date")
-        latest = sub.iloc[-1] if not sub.empty else pd.Series(dtype=object)
-        city = str(latest["city"]) if "city" in latest.index else ""
+        component_forecasts: dict[str, pd.DataFrame],
+        actuals_panel: pd.DataFrame,
+        cutoffs: Sequence[date] | None = None,
+    ) -> dict[str, dict[str, float]]:
+        """Fit per-family softmax weights over -WQL / temperature on last k windows."""
+        if not component_forecasts:
+            raise ValueError("component_forecasts must not be empty.")
 
-        ext_map: Dict[str, Dict[str, float]] = {}
-        if external_signals is not None and not external_signals.empty and city:
-            c_ext = external_signals[external_signals["city"] == city]
-            for r in c_ext.itertuples(index=False):
-                d_str = pd.to_datetime(r.date).strftime("%Y-%m-%d")
-                ext_map[d_str] = {
-                    "weather_temp_anomaly_lag1": float(getattr(r, "weather_temp_anomaly_lag1", 0.0)),
-                    "weather_heavy_rain_lag1": float(getattr(r, "weather_heavy_rain_lag1", 0.0)),
-                    "news_tone_lag1": float(getattr(r, "news_tone_lag1", 0.0)),
-                    "search_interest_lag1": float(getattr(r, "search_interest_lag1", 0.0)),
-                }
+        comp_names = list(component_forecasts.keys())
+        for cname, cdf in component_forecasts.items():
+            if "model_version" in cdf.columns and not cdf.empty:
+                self.component_versions[cname] = str(cdf["model_version"].iloc[0])
 
-        rows = []
-        for d_str in horizon_dates:
-            dt = pd.to_datetime(d_str)
-            ext = ext_map.get(d_str, {})
-            rows.append(
+        if cutoffs is None:
+            all_cutoffs = sorted(
                 {
-                    "onpromotion": int(onpromotion),
-                    "day_of_week": dt.dayofweek,
-                    "is_weekend": int(dt.dayofweek >= 5),
-                    "is_month_start": int(dt.is_month_start),
-                    "is_month_end": int(dt.is_month_end),
-                    "has_holiday": float(latest.get("has_holiday", 0.0)) if not latest.empty else 0.0,
-                    "has_event": float(latest.get("has_event", 0.0)) if not latest.empty else 0.0,
-                    "dcoilwtico": float(latest.get("dcoilwtico", 0.0)) if not latest.empty else 0.0,
-                    "weather_temp_anomaly_lag1": ext.get("weather_temp_anomaly_lag1", 0.0),
-                    "weather_heavy_rain_lag1": ext.get("weather_heavy_rain_lag1", 0.0),
-                    "news_tone_lag1": ext.get("news_tone_lag1", 0.0),
-                    "search_interest_lag1": ext.get("search_interest_lag1", 0.0),
+                    pd.Timestamp(c).date()
+                    for cdf in component_forecasts.values()
+                    for c in cdf["cutoff"].unique()
                 }
             )
-        return pd.DataFrame(rows)
-
-    def _apply_adapter_and_calibration(
-        self,
-        forecast: QuantileForecast,
-        series_df: pd.DataFrame,
-        onpromotion: int,
-        external_signals: Optional[pd.DataFrame],
-        apply_adapter: bool = True,
-    ) -> QuantileForecast:
-        adj = np.zeros(len(forecast.horizon_dates), dtype=float)
-        if apply_adapter and self.adapter is not None and self.adapter.is_fitted:
-            cov_df = self._build_future_covariates(
-                series_df=series_df,
-                store_nbr=forecast.store_nbr,
-                family=forecast.family,
-                horizon_dates=forecast.horizon_dates,
-                onpromotion=onpromotion,
-                external_signals=external_signals,
-            )
-            adj = self.adapter.predict_adjustment(cov_df)
-            forecast.metadata["adapter_applied"] = True
-            forecast.metadata["adapter_mean_adjustment"] = float(np.mean(adj))
+            selected_cutoffs = set(all_cutoffs[-self.lookback_windows :])
         else:
-            forecast.metadata["adapter_applied"] = False
+            selected_cutoffs = {pd.Timestamp(c).date() for c in cutoffs}
 
-        q10 = np.asarray(forecast.q10, dtype=float) + adj
-        q50 = np.asarray(forecast.q50, dtype=float) + adj
-        q90 = np.asarray(forecast.q90, dtype=float) + adj
+        actuals = actuals_panel.copy()
+        actuals["_date"] = pd.to_datetime(actuals["date"]).dt.date
+        target_col = "sales" if "sales" in actuals.columns else "unit_sales"
+        actuals_sub = actuals[["series_id", "_date", target_col]].rename(
+            columns={target_col: "sales"}
+        )
 
-        cal_q10, cal_q50, cal_q90 = self.calibrator.calibrate(q10, q50, q90)
-        forecast.q10 = cal_q10.tolist()
-        forecast.q50 = cal_q50.tolist()
-        forecast.q90 = cal_q90.tolist()
-        forecast.point = cal_q50.tolist()
-        forecast.metadata["conformal_calibrated"] = self.calibrator.sample_count > 0
-        return forecast.enforce_monotonicity()
+        # Collect per-(component, family) WQL
+        all_series = sorted(
+            {sid for cdf in component_forecasts.values() for sid in cdf["series_id"].unique()}
+        )
+        fam_map = _extract_family_map(actuals_panel, all_series)
+        families = sorted(set(fam_map.values()))
 
-    def available_models(self) -> List[str]:
-        return list(self.forecasters.keys())
+        wql_table: dict[str, dict[str, float]] = {fam: {} for fam in families}
+        for cname, cdf in component_forecasts.items():
+            work = cdf.copy()
+            work["_cutoff"] = pd.to_datetime(work["cutoff"]).dt.date
+            work["_date"] = pd.to_datetime(work["date"]).dt.date
+            work = work[work["_cutoff"].isin(selected_cutoffs)]
+            merged = work.merge(actuals_sub, on=["series_id", "_date"], how="inner")
+            merged["_family"] = merged["series_id"].map(fam_map)
+            for fam, grp in merged.groupby("_family", sort=False):
+                wql_table[fam][cname] = _compute_wql(grp)
+
+        temp = max(self.temperature, 1e-8)
+        new_weights: dict[str, dict[str, float]] = {}
+        for fam in families:
+            scores = np.array(
+                [wql_table[fam].get(c, 1e6) for c in comp_names], dtype=np.float64
+            )
+            logits = -scores / temp
+            logits -= np.max(logits)
+            exp_l = np.exp(logits)
+            probs = exp_l / np.sum(exp_l)
+            new_weights[fam] = {c: float(p) for c, p in zip(comp_names, probs)}
+
+        self.weights = new_weights
+        return self.weights
+
+    def fit(
+        self,
+        panel: pd.DataFrame,
+        train_end: date,
+        component_forecasts: dict[str, pd.DataFrame] | None = None,
+    ) -> "EnsembleRouter":
+        """Fit per-family ensemble weights using only data with date <= train_end."""
+        train_end_ts = pd.Timestamp(train_end)
+        work = panel.copy()
+        work["_date_ts"] = pd.to_datetime(work["date"])
+        train_panel = work[work["_date_ts"] <= train_end_ts].copy()
+        if train_panel.empty:
+            raise ValueError("No training data available at or before train_end.")
+
+        if component_forecasts is not None:
+            filtered = {
+                cname: cdf[pd.to_datetime(cdf["date"]) <= train_end_ts].copy()
+                for cname, cdf in component_forecasts.items()
+            }
+            self.fit_weights(filtered, train_panel)
+            return self
+
+        if not self.components:
+            raise ValueError("Either component_forecasts or components must be provided.")
+
+        cutoffs = [
+            train_end_ts.date() - timedelta(days=self.horizon * k)
+            for k in range(1, self.lookback_windows + 1)
+        ]
+        min_d = train_panel["_date_ts"].min().date()
+        cutoffs = [c for c in sorted(cutoffs) if c > min_d]
+        if not cutoffs:
+            cutoffs = [train_end_ts.date() - timedelta(days=self.horizon)]
+
+        gen_forecasts: dict[str, pd.DataFrame] = {}
+        for cname, comp in self.components.items():
+            frames = [
+                comp.predict(train_panel, cutoff=c, horizon=self.horizon)
+                for c in cutoffs
+            ]
+            gen_forecasts[cname] = pd.concat(frames, ignore_index=True)
+
+        self.fit_weights(gen_forecasts, train_panel, cutoffs=cutoffs)
+        return self
 
     def predict(
         self,
-        series_df: pd.DataFrame,
-        store_nbr: int,
-        family: str,
-        start_date: str,
-        horizon: int = 16,
-        onpromotion: int = 0,
-        model_name: str = "ensemble",
-        external_signals: Optional[pd.DataFrame] = None,
-    ) -> QuantileForecast:
-        req = (model_name or "ensemble").lower().strip()
-        if req in ("auto", "ensemble"):
-            if not self.forecasters:
-                raise RuntimeError("No forecasting models are loaded in EnsembleRouter.")
-            component_outputs: Dict[str, QuantileForecast] = {}
-            for key, model in self.forecasters.items():
-                try:
-                    fc = model.predict_quantiles(
-                        series_df=series_df,
-                        store_nbr=store_nbr,
-                        family=family,
-                        start_date=start_date,
-                        horizon=horizon,
-                        onpromotion=onpromotion,
-                        external_signals=external_signals,
-                    )
-                    is_foundation = key in ("timesfm", "chronos")
-                    fc = self._apply_adapter_and_calibration(
-                        fc,
-                        series_df=series_df,
-                        onpromotion=onpromotion,
-                        external_signals=external_signals,
-                        apply_adapter=is_foundation,
-                    )
-                    if not (
-                        np.all(np.isfinite(fc.q10))
-                        and np.all(np.isfinite(fc.q50))
-                        and np.all(np.isfinite(fc.q90))
-                    ):
-                        continue
-                    component_outputs[key] = fc
-                except ValueError:
-                    raise
-                except Exception:
-                    continue
+        panel: pd.DataFrame,
+        cutoff: date,
+        horizon: int = HORIZON,
+        series_ids: Sequence[str] | None = None,
+        component_forecasts: dict[str, pd.DataFrame] | None = None,
+    ) -> pd.DataFrame:
+        """Compute quantile-wise weighted average across components."""
+        cutoff_date = pd.Timestamp(cutoff).date()
 
-            if not component_outputs:
-                raise RuntimeError("All ensemble component forecasters failed.")
+        if component_forecasts is not None:
+            comp_dfs = {}
+            for cname, cdf in component_forecasts.items():
+                sub = cdf[pd.to_datetime(cdf["cutoff"]).dt.date == cutoff_date].copy()
+                if series_ids is not None:
+                    sub = sub[sub["series_id"].isin(list(series_ids))]
+                comp_dfs[cname] = sub
+        elif self.components:
+            comp_dfs = {
+                cname: comp.predict(
+                    panel, cutoff=cutoff_date, horizon=horizon, series_ids=series_ids
+                )
+                for cname, comp in self.components.items()
+            }
+        else:
+            raise ValueError("Either component_forecasts or components must be provided.")
 
-            active_w = {k: self.weights.get(k, 1.0) for k in component_outputs}
-            tot = sum(active_w.values())
-            norm_w = {k: v / tot for k, v in active_w.items()}
+        comp_names = list(comp_dfs.keys())
+        base_keys = comp_dfs[comp_names[0]][["series_id", "cutoff", "date", "horizon_step"]].copy()
+        sids = base_keys["series_id"].unique().tolist()
+        fam_map = _extract_family_map(panel, sids)
+        uniform = {c: 1.0 / len(comp_names) for c in comp_names}
 
-            first = next(iter(component_outputs.values()))
-            h_len = len(first.horizon_dates)
-            q10_sum = np.zeros(h_len, dtype=float)
-            q50_sum = np.zeros(h_len, dtype=float)
-            q90_sum = np.zeros(h_len, dtype=float)
+        # Build weight matrix (n_rows, n_comps)
+        row_families = base_keys["series_id"].map(fam_map).tolist()
+        w_mat = np.array(
+            [
+                [self.weights.get(fam, uniform).get(c, 0.0) for c in comp_names]
+                for fam in row_families
+            ],
+            dtype=np.float64,
+        )
+        row_sums = np.sum(w_mat, axis=1, keepdims=True)
+        w_mat = np.where(row_sums > 0, w_mat / np.maximum(row_sums, 1e-12), 1.0 / len(comp_names))
 
-            for k, fc in component_outputs.items():
-                w = norm_w[k]
-                q10_sum += w * np.asarray(fc.q10, dtype=float)
-                q50_sum += w * np.asarray(fc.q50, dtype=float)
-                q90_sum += w * np.asarray(fc.q90, dtype=float)
+        q10_acc = np.zeros(len(base_keys), dtype=np.float64)
+        q50_acc = np.zeros(len(base_keys), dtype=np.float64)
+        q90_acc = np.zeros(len(base_keys), dtype=np.float64)
+        mean_acc = np.zeros(len(base_keys), dtype=np.float64)
 
-            return QuantileForecast(
-                store_nbr=store_nbr,
-                family=family,
-                horizon_dates=first.horizon_dates,
-                point=q50_sum.tolist(),
-                q10=q10_sum.tolist(),
-                q50=q50_sum.tolist(),
-                q90=q90_sum.tolist(),
-                model_id="ensemble_champion",
-                metadata={
-                    "components": list(component_outputs.keys()),
-                    "weights": norm_w,
-                    "conformal_calibrated": self.calibrator.sample_count > 0,
-                },
-            ).enforce_monotonicity()
-
-        aliases = {
-            "timesfm": "timesfm",
-            "timesfm_2p5": "timesfm",
-            "chronos": "chronos",
-            "chronos_bolt": "chronos",
-            "lightgbm": "lightgbm",
-            "lgbm": "lightgbm",
-            "lgbm_quantile_v3": "lightgbm",
-        }
-        resolved = aliases.get(req, req)
-        if resolved not in self.forecasters:
-            raise ValueError(
-                f"Requested model '{model_name}' is not available. Loaded: {self.available_models()}"
+        for idx, cname in enumerate(comp_names):
+            cdf = base_keys.merge(
+                comp_dfs[cname][["series_id", "horizon_step", "q10", "q50", "q90", "mean"]],
+                on=["series_id", "horizon_step"],
+                how="left",
             )
+            w = w_mat[:, idx]
+            q10_acc += w * cdf["q10"].to_numpy(dtype=np.float64)
+            q50_acc += w * cdf["q50"].to_numpy(dtype=np.float64)
+            q90_acc += w * cdf["q90"].to_numpy(dtype=np.float64)
+            m_vals = cdf["mean"].fillna(cdf["q50"]).to_numpy(dtype=np.float64)
+            mean_acc += w * m_vals
 
-        fc = self.forecasters[resolved].predict_quantiles(
-            series_df=series_df,
-            store_nbr=store_nbr,
-            family=family,
-            start_date=start_date,
-            horizon=horizon,
-            onpromotion=onpromotion,
-            external_signals=external_signals,
+        q_mat = np.column_stack([q10_acc, q50_acc, q90_acc])
+        q_mat = np.clip(q_mat, 0.0, None)
+        q_mat = np.sort(q_mat, axis=1)
+        mean_arr = np.clip(mean_acc, 0.0, None)
+
+        out = pd.DataFrame(
+            {
+                "series_id": base_keys["series_id"],
+                "cutoff": base_keys["cutoff"],
+                "date": base_keys["date"],
+                "horizon_step": base_keys["horizon_step"].astype(np.int16),
+                "model_name": self.name,
+                "model_version": self.version,
+                "q10": q_mat[:, 0].astype(np.float32),
+                "q50": q_mat[:, 1].astype(np.float32),
+                "q90": q_mat[:, 2].astype(np.float32),
+                "mean": mean_arr.astype(np.float32),
+            }
         )
-        return self._apply_adapter_and_calibration(
-            fc,
-            series_df=series_df,
-            onpromotion=onpromotion,
-            external_signals=external_signals,
-            apply_adapter=resolved in ("timesfm", "chronos"),
+        validate_forecast_frame(out)
+        return out
+
+    def save(self, uri: str) -> None:
+        """Persist ensemble artifact, manifest.json, and ensemble_weights.json."""
+        super().save(uri)
+        target_dir = resolve_uri(uri)
+        payload = {
+            "weights": self.weights,
+            "temperature": self.temperature,
+            "lookback_windows": self.lookback_windows,
+            "component_versions": self.component_versions,
+        }
+        (target_dir / WEIGHTS_FILENAME).write_text(
+            json.dumps(payload, indent=2) + "\n", encoding="utf-8"
         )
+
+    @classmethod
+    def load(cls, uri: str) -> "EnsembleRouter":
+        """Load ensemble artifact and restore weights/metadata from ensemble_weights.json."""
+        obj = super().load(uri)
+        target_dir = resolve_uri(uri)
+        weights_path = target_dir / WEIGHTS_FILENAME
+        if weights_path.exists():
+            payload = json.loads(weights_path.read_text(encoding="utf-8"))
+            obj.weights = payload.get("weights", {})
+            obj.temperature = float(payload.get("temperature", obj.temperature))
+            obj.lookback_windows = int(payload.get("lookback_windows", obj.lookback_windows))
+            obj.component_versions = payload.get("component_versions", {})
+        return obj  # type: ignore[return-value]
+
+
+__all__ = ["EnsembleRouter", "WEIGHTS_FILENAME"]
