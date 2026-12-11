@@ -1,49 +1,60 @@
-from pathlib import Path
-from typing import Any, List, Optional
+"""TimesFM 2.5 zero-shot forecaster (C2/C3)."""
+
+from __future__ import annotations
+
+import logging
+import os
+from datetime import date, timedelta
+from typing import Any, Sequence
+
 import numpy as np
 import pandas as pd
 
-from src.forecasting.base import QuantileForecast
+from src.contracts.forecasting import HORIZON, validate_forecast_frame
+from src.forecasting.base import BaseForecaster
+
+logger = logging.getLogger(__name__)
 
 
-class TimesFMForecaster:
-    """
-    Wrapper around Google TimesFM 2.5 (200M PyTorch) supporting lazy loading,
-    CPU/MPS execution (no CUDA required), and native quantile outputs (Q10/Q50/Q90).
-    """
+class TimesFMForecaster(BaseForecaster):
+    """Wrapper around Google TimesFM 2.5 (200M PyTorch) for zero-shot forecasting."""
+
+    name: str = "timesfm"
 
     def __init__(
         self,
-        model_id: str = "timesfm_2p5",
         repo_id: str = "google/timesfm-2.5-200m-pytorch",
-        max_context: int = 512,
-        max_horizon: int = 16,
-    ):
-        self.model_id = model_id
+        version: str = "timesfm-2.5-200m-zs",
+        context_length: int = 512,
+        horizon: int = HORIZON,
+        batch_size: int = 64,
+        device: str = "auto",
+    ) -> None:
         self.repo_id = repo_id
-        self.max_context = max_context
-        self.max_horizon = max_horizon
+        self.version = version
+        self.context_length = context_length
+        self.horizon = horizon
+        self.batch_size = batch_size
+        self.device = device
         self._model: Any = None
+        self._active_device: str | None = None
 
-    def _ensure_loaded(self) -> Any:
-        if self._model is not None:
-            return self._model
+    def __getstate__(self) -> dict[str, Any]:
+        state = self.__dict__.copy()
+        state["_model"] = None
+        state["_active_device"] = None
+        return state
 
-        import os
-        import torch
+    def _compile_model(self, model: Any, target_device: str) -> Any:
         import timesfm
 
-        os.environ.setdefault("HF_HUB_DISABLE_IMPLICIT_TOKEN", "1")
-        token_arg = os.environ.get("HF_TOKEN") or False
-
-        torch.set_float32_matmul_precision("high")
-        model = timesfm.TimesFM_2p5_200M_torch.from_pretrained(
-            self.repo_id, token=token_arg
-        )
+        if hasattr(model, "to"):
+            model.to(target_device)
         model.compile(
             timesfm.ForecastConfig(
-                max_context=self.max_context,
-                max_horizon=self.max_horizon,
+                max_context=self.context_length,
+                max_horizon=self.horizon,
+                per_core_batch_size=self.batch_size,
                 normalize_inputs=True,
                 use_continuous_quantile_head=True,
                 force_flip_invariance=True,
@@ -51,100 +62,149 @@ class TimesFMForecaster:
                 fix_quantile_crossing=True,
             )
         )
-        self._model = model
+        return model
+
+    def _ensure_loaded(self) -> Any:
+        if self._model is not None:
+            return self._model
+
+        os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
+        os.environ.setdefault("HF_HUB_DISABLE_IMPLICIT_TOKEN", "1")
+
+        import timesfm
+        import torch
+
+        token_arg = os.environ.get("HF_TOKEN") or False
+        torch.set_float32_matmul_precision("high")
+        model = timesfm.TimesFM_2p5_200M_torch.from_pretrained(
+            self.repo_id, token=token_arg
+        )
+
+        mps_available = hasattr(torch.backends, "mps") and torch.backends.mps.is_available()
+        preferred = (
+            "mps" if (self.device == "auto" and mps_available) else (self.device if self.device != "auto" else "cpu")
+        )
+
+        try:
+            self._model = self._compile_model(model, preferred)
+            self._active_device = preferred
+            logger.info("TimesFMForecaster loaded on device=%s", preferred)
+        except Exception as exc:
+            if preferred != "cpu":
+                logger.warning(
+                    "TimesFMForecaster failed on device=%s (%s); falling back to cpu",
+                    preferred,
+                    exc,
+                )
+                self._model = self._compile_model(model, "cpu")
+                self._active_device = "cpu"
+                logger.info("TimesFMForecaster loaded on device=cpu")
+            else:
+                raise
         return self._model
 
-    def predict_quantiles(
+    def fit(self, panel: pd.DataFrame, train_end: date) -> "TimesFMForecaster":
+        """No-op for zero-shot forecaster."""
+        return self
+
+    def predict(
         self,
-        series_df: pd.DataFrame,
-        store_nbr: int,
-        family: str,
-        start_date: str,
-        horizon: int = 16,
-        onpromotion: int = 0,
-        external_signals: Optional[pd.DataFrame] = None,
-    ) -> QuantileForecast:
-        if horizon < 1 or horizon > self.max_horizon:
-            raise ValueError(f"Horizon must be between 1 and {self.max_horizon}.")
+        panel: pd.DataFrame,
+        cutoff: date,
+        horizon: int = HORIZON,
+        series_ids: Sequence[str] | None = None,
+    ) -> pd.DataFrame:
+        """Generate C3 quantile forecasts using only rows with date <= cutoff."""
+        if horizon < 1 or horizon > self.horizon:
+            raise ValueError(f"horizon must be within [1, {self.horizon}], got {horizon}")
 
-        start_ts = pd.to_datetime(start_date).normalize()
-        series = series_df[
-            (series_df["store_nbr"] == store_nbr)
-            & (series_df["family"] == family)
-        ]
-        if series.empty:
-            raise ValueError("Store and product family combination not found.")
+        cutoff_ts = pd.Timestamp(cutoff)
+        cutoff_date = cutoff_ts.date()
+        panel_dates = pd.to_datetime(panel["date"])
+        history = panel[panel_dates <= cutoff_ts].copy()
 
-        history = series[pd.to_datetime(series["date"]) < start_ts].sort_values("date")
-        if len(history) < 28:
-            raise ValueError("Insufficient historical data for forecasting.")
+        if series_ids is not None:
+            target_ids = list(series_ids)
+            history = history[history["series_id"].isin(target_ids)]
+        else:
+            target_ids = list(dict.fromkeys(history["series_id"].tolist()))
 
-        context = np.nan_to_num(
-            history["unit_sales"].tail(self.max_context).to_numpy(dtype=np.float32),
-            nan=0.0,
-        )
-        # Guard against zero-variance inputs causing NaN under normalize_inputs=True
-        if float(np.std(context)) < 1e-6:
-            base_val = max(0.0, float(np.mean(context)))
-            horizon_dates = [
-                (start_ts + pd.Timedelta(days=i)).strftime("%Y-%m-%d")
-                for i in range(horizon)
-            ]
-            return QuantileForecast(
-                store_nbr=store_nbr,
-                family=family,
-                horizon_dates=horizon_dates,
-                point=[base_val] * horizon,
-                q10=[max(0.0, base_val * 0.5)] * horizon,
-                q50=[base_val] * horizon,
-                q90=[max(0.5, base_val * 1.5)] * horizon,
-                model_id=self.model_id,
-                metadata={"repo_id": self.repo_id, "constant_series_guard": True},
-            ).enforce_monotonicity()
+        if not target_ids:
+            raise ValueError("No series available for prediction at or before cutoff.")
+
+        target_col = "sales" if "sales" in history.columns else "unit_sales"
+        history = history.sort_values(["series_id", "date"])
+
+        grouped = {
+            sid: grp[target_col].tail(self.context_length).to_numpy(dtype=np.float32)
+            for sid, grp in history.groupby("series_id", sort=False)
+        }
+
+        inputs: list[np.ndarray] = []
+        for sid in target_ids:
+            arr = grouped.get(sid)
+            if arr is None or len(arr) == 0:
+                arr = np.zeros(1, dtype=np.float32)
+            else:
+                arr = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
+            inputs.append(arr)
 
         model = self._ensure_loaded()
-        point_out, quant_out = model.forecast(horizon=horizon, inputs=[context])
+        target_dates = [cutoff_date + timedelta(days=step) for step in range(1, horizon + 1)]
 
-        point_arr = np.asarray(point_out[0][:horizon], dtype=float)
-        q_arr = np.asarray(quant_out[0][:horizon], dtype=float)
-        if not np.all(np.isfinite(point_arr)) or not np.all(np.isfinite(q_arr)):
-            base_val = max(0.0, float(np.mean(context[-28:])))
-            std_val = max(0.5, float(np.std(context[-28:])))
-            point_arr = np.full(horizon, base_val, dtype=float)
-            q10 = np.maximum(0.0, point_arr - 1.28 * std_val)
-            q50 = point_arr
-            q90 = point_arr + 1.28 * std_val
-        # TimesFM 2.5 quantile head returns 10 columns: [mean, q10, q20, ..., q90]
-        elif q_arr.ndim == 2 and q_arr.shape[1] >= 10:
-            q10 = q_arr[:, 1]
-            q50 = q_arr[:, 5]
-            q90 = q_arr[:, 9]
-        elif q_arr.ndim == 2 and q_arr.shape[1] >= 3:
-            q10 = q_arr[:, 0]
-            q50 = q_arr[:, q_arr.shape[1] // 2]
-            q90 = q_arr[:, -1]
-        else:
-            q50 = point_arr
-            spread = np.maximum(1.0, 0.25 * np.abs(q50))
-            q10 = np.maximum(0.0, q50 - spread)
-            q90 = q50 + spread
+        rows: list[dict[str, Any]] = []
+        for start in range(0, len(inputs), self.batch_size):
+            batch_inputs = inputs[start : start + self.batch_size]
+            batch_ids = target_ids[start : start + self.batch_size]
 
-        horizon_dates: List[str] = [
-            (start_ts + pd.Timedelta(days=i)).strftime("%Y-%m-%d")
-            for i in range(horizon)
-        ]
-        return QuantileForecast(
-            store_nbr=store_nbr,
-            family=family,
-            horizon_dates=horizon_dates,
-            point=point_arr.tolist(),
-            q10=q10.tolist(),
-            q50=q50.tolist(),
-            q90=q90.tolist(),
-            model_id=self.model_id,
-            metadata={
-                "repo_id": self.repo_id,
-                "context_length": int(len(context)),
-                "foundation_model": True,
-            },
-        ).enforce_monotonicity()
+            try:
+                point_forecast, quantile_forecast = model.forecast(
+                    horizon=horizon,
+                    inputs=batch_inputs,
+                )
+            except Exception as exc:
+                if self._active_device != "cpu":
+                    logger.warning(
+                        "TimesFM forecast failed on device=%s (%s); falling back to cpu",
+                        self._active_device,
+                        exc,
+                    )
+                    self._model = self._compile_model(self._model, "cpu")
+                    self._active_device = "cpu"
+                    point_forecast, quantile_forecast = self._model.forecast(
+                        horizon=horizon,
+                        inputs=batch_inputs,
+                    )
+                else:
+                    raise
+
+            mean_np = np.clip(np.asarray(point_forecast, dtype=np.float32), 0.0, None)
+            q_all = np.asarray(quantile_forecast, dtype=np.float32)
+            # quantile_forecast[..., 1/5/9] correspond to q10/q50/q90
+            q_sel = np.stack([q_all[..., 1], q_all[..., 5], q_all[..., 9]], axis=-1)
+            q_sel = np.clip(q_sel, 0.0, None)
+            q_sel = np.sort(q_sel, axis=-1)
+
+            for idx, sid in enumerate(batch_ids):
+                for step_idx in range(horizon):
+                    rows.append(
+                        {
+                            "series_id": sid,
+                            "cutoff": cutoff_date,
+                            "date": target_dates[step_idx],
+                            "horizon_step": step_idx + 1,
+                            "model_name": self.name,
+                            "model_version": self.version,
+                            "q10": float(q_sel[idx, step_idx, 0]),
+                            "q50": float(q_sel[idx, step_idx, 1]),
+                            "q90": float(q_sel[idx, step_idx, 2]),
+                            "mean": float(mean_np[idx, step_idx]),
+                        }
+                    )
+
+        df = pd.DataFrame(rows)
+        validate_forecast_frame(df)
+        return df
+
+
+__all__ = ["TimesFMForecaster"]
