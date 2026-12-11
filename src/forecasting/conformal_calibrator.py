@@ -1,92 +1,216 @@
-from dataclasses import dataclass
-from typing import Dict, Iterable, Sequence, Tuple
+"""Split-conformal quantile calibration per (family, horizon_bucket) (A2.4)."""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+from pathlib import Path
+from typing import Any
+
 import numpy as np
+import pandas as pd
+
+from src.contracts.forecasting import SCHEMA_VERSION, validate_forecast_frame
+from src.forecasting.base import resolve_uri
+
+CALIBRATOR_FILENAME = "conformal_calibrator.json"
+
+HORIZON_BUCKETS: tuple[tuple[str, int, int], ...] = (
+    ("1-7", 1, 7),
+    ("8-14", 8, 14),
+    ("15-28", 15, 28),
+)
 
 
-@dataclass
+def horizon_bucket(step: int) -> str:
+    """Map horizon_step (1..28) to its conformal calibration bucket."""
+    s = int(step)
+    if s <= 7:
+        return "1-7"
+    if s <= 14:
+        return "8-14"
+    return "15-28"
+
+
+def _extract_family_series(
+    df: pd.DataFrame, panel: pd.DataFrame | None = None
+) -> pd.Series:
+    fam_map: dict[str, str] = {}
+    if panel is not None and "family" in panel.columns and "series_id" in panel.columns:
+        sub = panel[["series_id", "family"]].drop_duplicates(subset=["series_id"])
+        for row in sub.itertuples(index=False):
+            fam_map[str(row.series_id)] = str(row.family)
+
+    def _get_fam(sid: Any) -> str:
+        s = str(sid)
+        if s in fam_map:
+            return fam_map[s]
+        return s.split("__", 1)[1] if "__" in s else "ALL"
+
+    return df["series_id"].map(_get_fam)
+
+
+def _finite_sample_quantile(scores: np.ndarray, target_coverage: float) -> float:
+    n = len(scores)
+    if n == 0:
+        return 0.0
+    q_level = min(1.0, float(np.ceil((n + 1) * target_coverage) / n))
+    return float(np.quantile(scores, q_level))
+
+
 class ConformalCalibrator:
-    """
-    Split / rolling Conformalized Quantile Regression (CQR) calibrator
-    for asymmetric 80% prediction intervals [Q10, Q90].
-    """
+    """Split-conformal CQR calibrator per (family, horizon_bucket)."""
 
-    target_coverage: float = 0.80
-    low_offset: float = 0.0
-    high_offset: float = 0.0
-    empirical_coverage_before: float = 0.80
-    empirical_coverage_after: float = 0.80
-    sample_count: int = 0
+    def __init__(
+        self,
+        target_coverage: float = 0.80,
+        deltas: dict[str, dict[str, float]] | None = None,
+        global_deltas: dict[str, float] | None = None,
+    ) -> None:
+        self.target_coverage = float(target_coverage)
+        self.deltas: dict[str, dict[str, float]] = deltas or {}
+        self.global_deltas: dict[str, float] = global_deltas or {}
 
     def fit(
         self,
-        y_true: Sequence[float],
-        q10_pred: Sequence[float],
-        q90_pred: Sequence[float],
+        calibration_forecasts: pd.DataFrame,
+        actuals_panel: pd.DataFrame,
+        target_coverage: float = 0.80,
     ) -> "ConformalCalibrator":
-        y = np.asarray(y_true, dtype=float)
-        lo = np.asarray(q10_pred, dtype=float)
-        hi = np.asarray(q90_pred, dtype=float)
-        if len(y) == 0:
-            return self
+        """Fit signed CQR adjustments per (family, horizon_bucket) and global fallback."""
+        self.target_coverage = float(target_coverage)
 
-        self.sample_count = int(len(y))
-        covered = (y >= lo) & (y <= hi)
-        self.empirical_coverage_before = float(np.mean(covered))
+        cal = calibration_forecasts.copy()
+        cal["_date"] = pd.to_datetime(cal["date"]).dt.date
 
-        alpha = 1.0 - self.target_coverage
-        scores_lo = lo - y
-        scores_hi = y - hi
-        # CQR symmetric/directional quantile adjustment
-        q_level = min(0.99, (1.0 - alpha / 2.0) * (1.0 + 1.0 / max(1, len(y))))
-        self.low_offset = float(max(0.0, np.quantile(scores_lo, min(1.0, q_level))))
-        self.high_offset = float(max(0.0, np.quantile(scores_hi, min(1.0, q_level))))
+        act = actuals_panel.copy()
+        act["_date"] = pd.to_datetime(act["date"]).dt.date
+        target_col = "sales" if "sales" in act.columns else "unit_sales"
+        act_cols = ["series_id", "_date", target_col]
+        if "family" in act.columns:
+            act_cols.append("family")
 
-        adj_lo = np.maximum(0.0, lo - self.low_offset)
-        adj_hi = np.maximum(adj_lo, hi + self.high_offset)
-        self.empirical_coverage_after = float(np.mean((y >= adj_lo) & (y <= adj_hi)))
+        merged = cal.merge(
+            act[act_cols].rename(columns={target_col: "_y"}),
+            on=["series_id", "_date"],
+            how="inner",
+        )
+        if merged.empty:
+            raise ValueError(
+                "No overlapping (series_id, date) rows between calibration_forecasts and actuals_panel."
+            )
+
+        if "family" not in merged.columns:
+            merged["family"] = _extract_family_series(merged, actuals_panel)
+        merged["_bucket"] = merged["horizon_step"].map(horizon_bucket)
+
+        y = merged["_y"].to_numpy(dtype=np.float64)
+        q10 = merged["q10"].to_numpy(dtype=np.float64)
+        q90 = merged["q90"].to_numpy(dtype=np.float64)
+        merged["_score"] = np.maximum(q10 - y, y - q90)
+
+        self.global_deltas = {}
+        for bucket, grp in merged.groupby("_bucket", sort=False):
+            self.global_deltas[str(bucket)] = _finite_sample_quantile(
+                grp["_score"].to_numpy(dtype=np.float64), self.target_coverage
+            )
+
+        self.deltas = {}
+        for (fam, bucket), grp in merged.groupby(["family", "_bucket"], sort=False):
+            fam_str = str(fam)
+            bucket_str = str(bucket)
+            self.deltas.setdefault(fam_str, {})[bucket_str] = _finite_sample_quantile(
+                grp["_score"].to_numpy(dtype=np.float64), self.target_coverage
+            )
+
         return self
 
     def calibrate(
         self,
-        q10: Iterable[float],
-        q50: Iterable[float],
-        q90: Iterable[float],
-    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-        lo = np.maximum(0.0, np.asarray(list(q10), dtype=float) - self.low_offset)
-        med = np.maximum(lo, np.asarray(list(q50), dtype=float))
-        hi = np.maximum(med, np.asarray(list(q90), dtype=float) + self.high_offset)
-        return lo, med, hi
+        forecasts: pd.DataFrame,
+        panel: pd.DataFrame | None = None,
+    ) -> pd.DataFrame:
+        """Apply learned conformal deltas to q10 and q90, clip at 0, and re-sort."""
+        out = forecasts.copy()
+        families = _extract_family_series(out, panel)
+        buckets = out["horizon_step"].map(horizon_bucket)
 
-    def to_dict(self) -> Dict[str, float | int]:
+        adj = np.array(
+            [
+                self.deltas.get(str(fam), {}).get(
+                    str(bkt), self.global_deltas.get(str(bkt), 0.0)
+                )
+                for fam, bkt in zip(families, buckets)
+            ],
+            dtype=np.float64,
+        )
+
+        q10 = out["q10"].to_numpy(dtype=np.float64) - adj
+        q50 = out["q50"].to_numpy(dtype=np.float64)
+        q90 = out["q90"].to_numpy(dtype=np.float64) + adj
+
+        q_mat = np.column_stack([q10, q50, q90])
+        q_mat = np.clip(q_mat, 0.0, None)
+        q_mat = np.sort(q_mat, axis=1)
+
+        out["q10"] = q_mat[:, 0].astype(forecasts["q10"].dtype)
+        out["q50"] = q_mat[:, 1].astype(forecasts["q50"].dtype)
+        out["q90"] = q_mat[:, 2].astype(forecasts["q90"].dtype)
+
+        validate_forecast_frame(out)
+        return out
+
+    def to_dict(self) -> dict[str, Any]:
         return {
+            "schema_version": SCHEMA_VERSION,
             "target_coverage": self.target_coverage,
-            "low_offset": self.low_offset,
-            "high_offset": self.high_offset,
-            "empirical_coverage_before": self.empirical_coverage_before,
-            "empirical_coverage_after": self.empirical_coverage_after,
-            "sample_count": self.sample_count,
+            "horizon_buckets": [list(b) for b in HORIZON_BUCKETS],
+            "deltas": self.deltas,
+            "global_deltas": self.global_deltas,
         }
 
     @classmethod
-    def from_dict(cls, payload: Dict[str, float | int]) -> "ConformalCalibrator":
+    def from_dict(cls, payload: dict[str, Any]) -> "ConformalCalibrator":
         return cls(
             target_coverage=float(payload.get("target_coverage", 0.80)),
-            low_offset=float(payload.get("low_offset", 0.0)),
-            high_offset=float(payload.get("high_offset", 0.0)),
-            empirical_coverage_before=float(
-                payload.get("empirical_coverage_before", 0.80)
-            ),
-            empirical_coverage_after=float(
-                payload.get("empirical_coverage_after", 0.80)
-            ),
-            sample_count=int(payload.get("sample_count", 0)),
+            deltas={
+                str(fam): {str(b): float(v) for b, v in bmap.items()}
+                for fam, bmap in payload.get("deltas", {}).items()
+            },
+            global_deltas={
+                str(b): float(v) for b, v in payload.get("global_deltas", {}).items()
+            },
         )
 
+    def save(self, uri: str) -> None:
+        """Atomically save calibration parameters as JSON beside a model directory."""
+        target_dir = resolve_uri(uri)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        dest = target_dir / CALIBRATOR_FILENAME
+        fd, tmp_path = tempfile.mkstemp(dir=target_dir, prefix=".tmp_cal_", suffix=".json")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(self.to_dict(), f, indent=2)
+                f.write("\n")
+            os.replace(tmp_path, dest)
+        except Exception:
+            if os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+            raise
 
-def pinball_loss(y_true: Sequence[float], y_pred: Sequence[float], q: float) -> float:
-    y = np.asarray(y_true, dtype=float)
-    yhat = np.asarray(y_pred, dtype=float)
-    if len(y) == 0:
-        return 0.0
-    err = y - yhat
-    return float(np.mean(np.maximum(q * err, (q - 1.0) * err)))
+    @classmethod
+    def load(cls, uri: str) -> "ConformalCalibrator":
+        """Load calibration parameters from JSON in a model directory."""
+        target_dir = resolve_uri(uri)
+        path = target_dir / CALIBRATOR_FILENAME
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        return cls.from_dict(payload)
+
+
+__all__ = [
+    "CALIBRATOR_FILENAME",
+    "ConformalCalibrator",
+    "HORIZON_BUCKETS",
+    "horizon_bucket",
+]
