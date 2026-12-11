@@ -1,26 +1,11 @@
-from src.forecasting.base import BaseForecaster, QuantileForecast
-from src.forecasting.chronos_forecaster import ChronosForecaster
-from src.forecasting.conformal_calibrator import ConformalCalibrator, pinball_loss
-from src.forecasting.ensemble_router import EnsembleRouter
-from src.forecasting.lgbm_quantile_forecaster import (
-    FULL_V3_FEATURES,
-    LGBMQuantileForecaster,
-    prepare_training_frame,
-)
-from src.forecasting.residual_adapter import ADAPTER_FEATURES, CovariateResidualAdapter
-from src.forecasting.timesfm_forecaster import TimesFMForecaster
+"""Lightweight forecasting package exports (no heavy model imports at load time)."""
+
+from src.forecasting.base import BaseForecaster, Forecaster
+from src.forecasting.factory import build_forecaster, load_forecaster
 
 __all__ = [
+    "Forecaster",
     "BaseForecaster",
-    "QuantileForecast",
-    "TimesFMForecaster",
-    "ChronosForecaster",
-    "LGBMQuantileForecaster",
-    "FULL_V3_FEATURES",
-    "prepare_training_frame",
-    "CovariateResidualAdapter",
-    "ADAPTER_FEATURES",
-    "ConformalCalibrator",
-    "pinball_loss",
-    "EnsembleRouter",
+    "build_forecaster",
+    "load_forecaster",
 ]
