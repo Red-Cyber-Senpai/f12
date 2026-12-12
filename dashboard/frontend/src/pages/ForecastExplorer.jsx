@@ -1,10 +1,17 @@
 import React, { useEffect, useState } from "react";
-import { getForecast } from "../api/client";
+import { getForecast, getSeriesError } from "../api/client";
 import FanChart from "../components/FanChart";
 import SeriesPicker from "../components/SeriesPicker";
 
+const VOL_BADGE = {
+  low: { label: "Low Volume", cls: "bg-slate-700 text-slate-200" },
+  medium: { label: "Medium Volume", cls: "bg-sky-500/20 text-sky-300" },
+  high: { label: "High Volume", cls: "bg-emerald-500/20 text-emerald-300" },
+};
+
 export default function ForecastExplorer({ seriesList, selectedSeries, onSelectSeries }) {
   const [data, setData] = useState(null);
+  const [seriesErr, setSeriesErr] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
@@ -13,6 +20,13 @@ export default function ForecastExplorer({ seriesList, selectedSeries, onSelectS
     let cancelled = false;
     setLoading(true);
     setError(null);
+    getSeriesError(selectedSeries)
+      .then((res) => {
+        if (!cancelled) setSeriesErr(res);
+      })
+      .catch(() => {
+        if (!cancelled) setSeriesErr(null);
+      });
     getForecast(selectedSeries, { run_id: "latest", history_days: 90 })
       .then((res) => {
         if (!cancelled) setData(res);
@@ -40,7 +54,30 @@ export default function ForecastExplorer({ seriesList, selectedSeries, onSelectS
           onSelectSeries={onSelectSeries}
         />
         {data && (
-          <div className="flex gap-4 text-xs text-slate-400">
+          <div className="flex flex-wrap items-center gap-4 text-xs text-slate-400">
+            {seriesErr && (
+              <>
+                <span
+                  className={`rounded px-2 py-0.5 text-[11px] font-medium ${
+                    (VOL_BADGE[seriesErr.volume_class] || VOL_BADGE.low).cls
+                  }`}
+                >
+                  {(VOL_BADGE[seriesErr.volume_class] || VOL_BADGE.low).label}
+                </span>
+                <span
+                  title="MAE alone misleads across scales (e.g. a 0–19 unit low-volume series vs a 500-unit series). WAPE and WQL normalize error by realized demand."
+                  className="cursor-help underline decoration-dotted"
+                >
+                  WAPE: <strong className="text-sky-300">{(seriesErr.wape * 100).toFixed(1)}%</strong>
+                </span>
+                <span>
+                  WQL: <strong className="text-slate-200">{seriesErr.wql.toFixed(4)}</strong>
+                </span>
+                <span>
+                  MAE: <strong className="text-slate-200">{seriesErr.mae.toFixed(2)}</strong>
+                </span>
+              </>
+            )}
             <span>
               Model: <strong className="text-slate-200">{data.model_version}</strong>
             </span>

@@ -91,6 +91,17 @@ def monitoring_drift(as_of: str | None = Query(default=None)) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+@router.get("/monitoring/errors/worst")
+def monitoring_worst_errors(
+    limit: int = Query(default=15, ge=1, le=200),
+    as_of: str | None = Query(default=None),
+) -> list[dict[str, Any]]:
+    try:
+        return storage_reader.get_worst_series_errors(limit=limit, as_of=as_of)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
 @router.get("/monitoring/errors/series/{series_id:path}")
 def monitoring_series_error(
     series_id: str,
