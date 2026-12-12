@@ -80,3 +80,8 @@ def test_series_error_drilldown_with_slash_and_missing_pipeline(
         assert body["volume_class"] == "medium"
 
     assert client.get("/api/v1/monitoring/errors/series/999__NONE").status_code == 404
+
+    r_worst = client.get("/api/v1/monitoring/errors/worst?limit=5")
+    assert r_worst.status_code == 200
+    assert len(r_worst.json()) == 1
+    assert r_worst.json()[0]["series_id"] == "1__BREAD/BAKERY"

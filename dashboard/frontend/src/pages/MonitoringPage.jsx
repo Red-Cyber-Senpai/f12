@@ -1,52 +1,77 @@
 import React, { useEffect, useState } from "react";
-import { getAdaptationEvents, getDriftReport, getErrorSummary } from "../api/client";
+import {
+  getAdaptationEvents,
+  getDriftReport,
+  getErrorSummary,
+  getWorstSeriesErrors,
+} from "../api/client";
+import ErrorDrilldown from "../components/ErrorDrilldown";
 
 export default function MonitoringPage() {
   const [drift, setDrift] = useState(null);
   const [errors, setErrors] = useState(null);
+  const [worst, setWorst] = useState([]);
   const [events, setEvents] = useState([]);
 
   useEffect(() => {
     getDriftReport().then(setDrift).catch(() => setDrift(null));
     getErrorSummary().then(setErrors).catch(() => setErrors(null));
+    getWorstSeriesErrors(15).then(setWorst).catch(() => setWorst([]));
     getAdaptationEvents(50).then(setEvents).catch(() => setEvents([]));
   }, []);
 
   return (
     <div className="space-y-6">
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-4">
         <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
-          <h3 className="mb-2 text-sm font-semibold text-slate-200">Latest Drift Report</h3>
-          {!drift ? (
-            <p className="text-xs text-slate-400">No drift report available.</p>
-          ) : (
-            <div className="space-y-1 text-xs text-slate-300">
-              <p>As of: <strong className="text-slate-100">{drift.as_of}</strong></p>
-              <p>
-                Trigger:{" "}
-                <strong className={drift.trigger ? "text-amber-400" : "text-emerald-400"}>
-                  {drift.trigger ? `YES (${drift.trigger_reason})` : "No"}
-                </strong>
-              </p>
-              <p>Share drifting: {(Number(drift.share_series_drifting) * 100).toFixed(1)}%</p>
-            </div>
-          )}
+          <p className="text-xs text-slate-400">WQL</p>
+          <p className="mt-1 font-mono text-xl font-semibold text-sky-400">
+            {errors ? errors.mean_wql.toFixed(4) : "—"}
+          </p>
         </div>
-
         <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
-          <h3 className="mb-2 text-sm font-semibold text-slate-200">Realized Error Summary</h3>
-          {!errors ? (
-            <p className="text-xs text-slate-400">No realized error summary available.</p>
-          ) : (
-            <div className="space-y-1 text-xs text-slate-300">
-              <p>As of: <strong className="text-slate-100">{errors.as_of}</strong></p>
-              <p>Mean WQL: <strong className="font-mono text-sky-400">{errors.mean_wql.toFixed(4)}</strong></p>
-              <p>Mean AE: <strong className="font-mono">{errors.mean_ae.toFixed(2)}</strong></p>
-              <p>Coverage 80%: <strong className="font-mono">{(errors.coverage_80 * 100).toFixed(1)}%</strong></p>
-            </div>
-          )}
+          <p className="text-xs text-slate-400">WAPE</p>
+          <p className="mt-1 font-mono text-xl font-semibold text-slate-100">
+            {errors?.wape !== null && errors?.wape !== undefined
+              ? `${(errors.wape * 100).toFixed(1)}%`
+              : "—"}
+          </p>
+        </div>
+        <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
+          <p className="text-xs text-slate-400">sMAPE</p>
+          <p className="mt-1 font-mono text-xl font-semibold text-slate-100">
+            {errors?.smape !== null && errors?.smape !== undefined
+              ? `${(errors.smape * 100).toFixed(1)}%`
+              : "—"}
+          </p>
+        </div>
+        <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
+          <p className="text-xs text-slate-400">80% Coverage</p>
+          <p className="mt-1 font-mono text-xl font-semibold text-emerald-300">
+            {errors ? `${(errors.coverage_80 * 100).toFixed(1)}%` : "—"}
+          </p>
         </div>
       </div>
+
+      <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
+        <h3 className="mb-2 text-sm font-semibold text-slate-200">Latest Drift Report</h3>
+        {!drift ? (
+          <p className="text-xs text-slate-400">No drift report available.</p>
+        ) : (
+          <div className="flex flex-wrap gap-6 text-xs text-slate-300">
+            <span>As of: <strong className="text-slate-100">{drift.as_of}</strong></span>
+            <span>
+              Trigger:{" "}
+              <strong className={drift.trigger ? "text-amber-400" : "text-emerald-400"}>
+                {drift.trigger ? `YES (${drift.trigger_reason})` : "No"}
+              </strong>
+            </span>
+            <span>Share drifting: {(Number(drift.share_series_drifting) * 100).toFixed(1)}%</span>
+          </div>
+        )}
+      </div>
+
+      <ErrorDrilldown rows={worst} />
 
       <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
         <h3 className="mb-3 text-sm font-semibold text-slate-200">Adaptation Decisions</h3>

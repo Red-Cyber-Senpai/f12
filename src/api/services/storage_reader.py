@@ -347,6 +347,42 @@ def get_series_error(series_id: str, as_of: str | None = None) -> dict[str, Any]
     }
 
 
+def get_worst_series_errors(limit: int = 15, as_of: str | None = None) -> list[dict[str, Any]]:
+    root = storage.data_root() / "monitoring" / "errors"
+    if not root.exists():
+        raise FileNotFoundError("No monitoring errors directory found.")
+    if as_of:
+        target = root / f"{as_of}.parquet"
+        if not target.exists():
+            raise FileNotFoundError(f"Errors frame for '{as_of}' not found.")
+    else:
+        files = sorted(root.glob("*.parquet"))
+        if not files:
+            raise FileNotFoundError("No errors parquet files found.")
+        target = files[-1]
+
+    df = pd.read_parquet(target)
+    rows: list[dict[str, Any]] = []
+    for sid, sub in df.groupby("series_id", sort=False):
+        m = compute_metrics(sub)
+        mean_actual = float(sub["y"].mean())
+        volume_class = "low" if mean_actual < 20.0 else ("medium" if mean_actual < 100.0 else "high")
+        rows.append(
+            {
+                "series_id": str(sid),
+                "wql": float(m["wql"]),
+                "mae": float(m["mae"]),
+                "wape": float(m["wape"]),
+                "smape": float(m["smape"]),
+                "coverage_80": float(m["coverage_80"]),
+                "mean_actual": mean_actual,
+                "volume_class": volume_class,
+            }
+        )
+    rows.sort(key=lambda r: r["wql"], reverse=True)
+    return rows[:limit]
+
+
 def get_signals_status() -> dict[str, Any]:
     meta_uri = "f12://processed/panel/v1/panel_meta.json"
     if not storage.exists(meta_uri):

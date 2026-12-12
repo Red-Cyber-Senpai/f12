@@ -90,3 +90,11 @@ export function getInventorySummary({ service_level = 0.95, lead_time_days = 7 }
   });
   return request(`/api/v1/inventory/summary?${params.toString()}`);
 }
+
+export function getSeriesError(seriesId) {
+  return request(`/api/v1/monitoring/errors/series/${encodeURIComponent(seriesId)}`);
+}
+
+export function getWorstSeriesErrors(limit = 15) {
+  return request(`/api/v1/monitoring/errors/worst?limit=${limit}`);
+}
