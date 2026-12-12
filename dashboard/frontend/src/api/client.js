@@ -73,3 +73,20 @@ export function getSignals() {
 export function getSeriesSignals(seriesId, days = 90) {
   return request(`/api/v1/signals/${encodeURIComponent(seriesId)}?days=${days}`);
 }
+
+export function getInventoryRecommendations({ service_level = 0.95, lead_time_days = 7, limit = 100 } = {}) {
+  const params = new URLSearchParams({
+    service_level: String(service_level),
+    lead_time_days: String(lead_time_days),
+    limit: String(limit),
+  });
+  return request(`/api/v1/inventory/recommendations?${params.toString()}`);
+}
+
+export function getInventorySummary({ service_level = 0.95, lead_time_days = 7 } = {}) {
+  const params = new URLSearchParams({
+    service_level: String(service_level),
+    lead_time_days: String(lead_time_days),
+  });
+  return request(`/api/v1/inventory/summary?${params.toString()}`);
+}

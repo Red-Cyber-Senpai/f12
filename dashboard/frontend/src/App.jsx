@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { getHealth, getSeries } from "./api/client";
 import ExplainabilityPage from "./pages/ExplainabilityPage";
 import ForecastExplorer from "./pages/ForecastExplorer";
+import InventoryPage from "./pages/InventoryPage";
 import ModelsPage from "./pages/ModelsPage";
 import MonitoringPage from "./pages/MonitoringPage";
 import SignalsPage from "./pages/SignalsPage";
@@ -12,6 +13,7 @@ const TABS = [
   { id: "signals", label: "Signals" },
   { id: "models", label: "Model Registry" },
   { id: "monitoring", label: "Drift & Adaptation" },
+  { id: "inventory", label: "Inventory" },
 ];
 
 export default function App() {
@@ -109,6 +111,12 @@ export default function App() {
         )}
         {activeTab === "models" && <ModelsPage />}
         {activeTab === "monitoring" && <MonitoringPage />}
+        {activeTab === "inventory" && (
+          <InventoryPage
+            selectedSeries={selectedSeries}
+            onSelectSeries={setSelectedSeries}
+          />
+        )}
       </main>
     </div>
   );
