@@ -8,7 +8,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { getSeriesSignals, getSignals } from "../api/client";
+import { getSeriesSignals, getSignalAblation, getSignals } from "../api/client";
 import SeriesPicker from "../components/SeriesPicker";
 
 function SignalChart({ title, data, dataKey, color }) {
@@ -42,9 +42,11 @@ function SignalChart({ title, data, dataKey, color }) {
 export default function SignalsPage({ seriesList, selectedSeries, onSelectSeries }) {
   const [status, setStatus] = useState(null);
   const [points, setPoints] = useState([]);
+  const [ablation, setAblation] = useState(null);
 
   useEffect(() => {
     getSignals().then(setStatus).catch(() => setStatus(null));
+    getSignalAblation().then(setAblation).catch(() => setAblation(null));
   }, []);
 
   useEffect(() => {
@@ -105,6 +107,67 @@ export default function SignalsPage({ seriesList, selectedSeries, onSelectSeries
           <SignalChart title="Oil Price (WTI)" data={points} dataKey="oil_price" color="#34d399" />
         </div>
       )}
+
+      <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-slate-200">
+            Signal Ablation (ΔWQL with 95% Bootstrap CIs)
+          </h3>
+          <div className="flex flex-wrap gap-2 text-[11px]">
+            {ablation?.panel_signals?.search_trends?.families_total && (
+              <span className="rounded bg-slate-800 px-2 py-0.5 text-slate-300">
+                Trends: {ablation.panel_signals.search_trends.families_covered} /{" "}
+                {ablation.panel_signals.search_trends.families_total} families
+              </span>
+            )}
+            {ablation?.panel_signals?.weather_fc_method && (
+              <span className="rounded bg-amber-500/20 px-2 py-0.5 text-amber-300">
+                Weather *_fc: {ablation.panel_signals.weather_fc_method} (seeded proxy)
+              </span>
+            )}
+          </div>
+        </div>
+        {!ablation?.available ? (
+          <p className="text-xs text-slate-400">Awaiting signal ablation CI artifact.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs text-slate-300">
+              <thead className="border-b border-slate-800 text-slate-400">
+                <tr>
+                  <th className="py-2 pr-4">Dropped Source</th>
+                  <th className="py-2 pr-4">ΔWQL</th>
+                  <th className="py-2 pr-4">95% CI</th>
+                  <th className="py-2 pr-4">ΔMAE</th>
+                  <th className="py-2">Significance</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800">
+                {(ablation.rows || []).map((r) => (
+                  <tr key={r.dropped_source}>
+                    <td className="py-2 pr-4 font-mono text-slate-100">{r.dropped_source}</td>
+                    <td className="py-2 pr-4 font-mono">{Number(r.delta_wql).toFixed(4)}</td>
+                    <td className="py-2 pr-4 font-mono text-slate-400">
+                      [{Number(r.delta_wql_ci_low).toFixed(4)}, {Number(r.delta_wql_ci_high).toFixed(4)}]
+                    </td>
+                    <td className="py-2 pr-4 font-mono">{Number(r.delta_mae ?? 0).toFixed(2)}</td>
+                    <td className="py-2">
+                      <span
+                        className={`rounded px-2 py-0.5 text-[10px] font-medium ${
+                          r.significant
+                            ? "bg-emerald-500/20 text-emerald-300"
+                            : "bg-slate-700 text-slate-300"
+                        }`}
+                      >
+                        {r.significant ? "Significant" : "Noise (CI crosses 0)"}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

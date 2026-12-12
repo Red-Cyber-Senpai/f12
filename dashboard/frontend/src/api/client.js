@@ -98,3 +98,15 @@ export function getSeriesError(seriesId) {
 export function getWorstSeriesErrors(limit = 15) {
   return request(`/api/v1/monitoring/errors/worst?limit=${limit}`);
 }
+
+export function getReplaySummary() {
+  return request("/api/v1/adaptation/replay-summary");
+}
+
+export function getPipelineStatus() {
+  return request("/api/v1/pipeline/status");
+}
+
+export function getSignalAblation() {
+  return request("/api/v1/signals/ablation");
+}
