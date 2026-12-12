@@ -1,38 +1,67 @@
-const API_BASE_URL = "";
+const API_BASE = import.meta.env.VITE_API_BASE_URL || "";
 
-async function request(endpoint, options = {}) {
-  const response = await fetch(`${API_BASE_URL}${endpoint}`, {
-    headers: {
-      "Content-Type": "application/json",
-      ...options.headers,
-    },
-    ...options,
-  });
-
-  let data = null;
-
-  try {
-    data = await response.json();
-  } catch {
-    data = null;
+async function request(path) {
+  const res = await fetch(`${API_BASE}${path}`);
+  if (!res.ok) {
+    let detail = `HTTP ${res.status}`;
+    try {
+      const body = await res.json();
+      if (body?.detail) detail = body.detail;
+    } catch {
+      // ignore non-JSON error body
+    }
+    const err = new Error(detail);
+    err.status = res.status;
+    throw err;
   }
-
-  if (!response.ok) {
-    const message = data?.detail || `API request failed: ${response.status}`;
-    throw new Error(message);
-  }
-
-  return data;
+  return res.json();
 }
 
-export const apiClient = {
-  get: (endpoint) => request(endpoint),
+export function getHealth() {
+  return request("/api/v1/health");
+}
 
-  post: (endpoint, body) =>
-    request(endpoint, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-};
+export function getSeries({ store_nbr, family } = {}) {
+  const params = new URLSearchParams();
+  if (store_nbr !== undefined && store_nbr !== "") params.set("store_nbr", String(store_nbr));
+  if (family) params.set("family", family);
+  const qs = params.toString();
+  return request(`/api/v1/series${qs ? `?${qs}` : ""}`);
+}
 
-export { API_BASE_URL };
+export function getForecast(seriesId, { run_id = "latest", history_days = 90 } = {}) {
+  const params = new URLSearchParams({
+    run_id,
+    history_days: String(history_days),
+  });
+  return request(`/api/v1/forecast/${encodeURIComponent(seriesId)}?${params.toString()}`);
+}
+
+export function getGlobalExplain() {
+  return request("/api/v1/explain/global");
+}
+
+export function getLocalExplain(seriesId, date) {
+  const params = new URLSearchParams();
+  if (date) params.set("date", date);
+  const qs = params.toString();
+  return request(`/api/v1/explain/${encodeURIComponent(seriesId)}${qs ? `?${qs}` : ""}`);
+}
+
+export function getModels() {
+  return request("/api/v1/models");
+}
+
+export function getAdaptationEvents(limit = 50) {
+  return request(`/api/v1/adaptation/events?limit=${limit}`);
+}
+
+export function getDriftReport(asOf) {
+  const qs = asOf ? `?as_of=${encodeURIComponent(asOf)}` : "";
+  return request(`/api/v1/monitoring/drift${qs}`);
+}
+
+export function getErrorSummary(asOf) {
+  const qs = asOf ? `?as_of=${encodeURIComponent(asOf)}` : "";
+  return request(`/api/v1/monitoring/errors${qs}`);
+}

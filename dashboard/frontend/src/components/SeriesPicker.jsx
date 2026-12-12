@@ -1,44 +1,26 @@
 import React from "react";
 
 export default function SeriesPicker({
-  stores = [],
-  families = [],
-  storeNbr,
-  family,
-  onStoreChange,
-  onFamilyChange,
+  seriesList = [],
+  selectedSeries,
+  onSelectSeries,
 }) {
   return (
-    <div style={{ display: "flex", gap: "12px", alignItems: "center", flexWrap: "wrap" }}>
-      <label style={{ display: "flex", flexDirection: "column", fontSize: "12px", gap: "4px" }}>
-        <span>Store</span>
-        <select
-          value={storeNbr}
-          onChange={(e) => onStoreChange(Number(e.target.value))}
-          style={{ padding: "6px 10px", borderRadius: "6px", border: "1px solid #cbd5e1" }}
-        >
-          {stores.map((s) => (
-            <option key={s} value={s}>
-              Store {s}
-            </option>
-          ))}
-        </select>
+    <div className="flex flex-wrap items-center gap-3">
+      <label className="text-xs font-medium uppercase tracking-wider text-slate-400">
+        Series
       </label>
-
-      <label style={{ display: "flex", flexDirection: "column", fontSize: "12px", gap: "4px" }}>
-        <span>Product Family</span>
-        <select
-          value={family}
-          onChange={(e) => onFamilyChange(e.target.value)}
-          style={{ padding: "6px 10px", borderRadius: "6px", border: "1px solid #cbd5e1" }}
-        >
-          {families.map((f) => (
-            <option key={f} value={f}>
-              {f}
-            </option>
-          ))}
-        </select>
-      </label>
+      <select
+        value={selectedSeries || ""}
+        onChange={(e) => onSelectSeries(e.target.value)}
+        className="rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-sm text-slate-100 focus:border-sky-500 focus:outline-none"
+      >
+        {seriesList.map((s) => (
+          <option key={s.series_id} value={s.series_id}>
+            Store {s.store_nbr} · {s.family} ({s.series_id})
+          </option>
+        ))}
+      </select>
     </div>
   );
 }
