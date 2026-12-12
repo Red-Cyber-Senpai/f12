@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from src.contracts.errors import ERROR_COLUMNS, validate_errors_frame
+from src.contracts.errors import ERROR_COLUMNS_V2, validate_errors_frame
 from src.contracts.forecasting import FORECAST_COLUMNS
 from src.evaluation.metrics import compute_metrics, pinball_loss
 
@@ -50,14 +50,22 @@ def score_forecasts(
         .to_numpy(dtype=np.float64)
     )
 
-    merged["wql"] = (mean_pinball / series_scale).astype("float32")
-    merged["ae"] = np.abs(y - q50).astype("float32")
-    merged["covered_80"] = ((y >= q10) & (y <= q90)).astype(bool)
+    abs_y = np.abs(y)
+    ae = np.abs(y - q50)
+    smape_denom = abs_y + np.abs(q50)
+    smape_term = np.where(smape_denom > 0.0, 2.0 * ae / smape_denom, 0.0)
 
-    errors_df = merged[list(ERROR_COLUMNS)].copy()
+    merged["wql"] = (mean_pinball / series_scale).astype("float32")
+    merged["ae"] = ae.astype("float32")
+    merged["covered_80"] = ((y >= q10) & (y <= q90)).astype(bool)
+    merged["abs_y"] = abs_y.astype("float32")
+    merged["pinball_mean"] = mean_pinball.astype("float32")
+    merged["smape_term"] = smape_term.astype("float32")
+
+    errors_df = merged[list(ERROR_COLUMNS_V2)].copy()
     validate_errors_frame(errors_df)
 
-    scored_with_fam = merged[list(ERROR_COLUMNS) + ["family"]]
+    scored_with_fam = merged[list(ERROR_COLUMNS_V2) + ["family"]]
     summary: dict[str, Any] = {
         "n_rows": int(len(errors_df)),
         "overall": compute_metrics(errors_df),
