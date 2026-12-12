@@ -22,6 +22,12 @@ def main() -> None:
     parser.add_argument("--step-days", type=int, default=7, help="Days between replay cutoffs.")
     parser.add_argument("--horizon", type=int, default=HORIZON, help="Forecast horizon.")
     parser.add_argument("--run-id", default=None, help="Optional explicit run_id.")
+    parser.add_argument(
+        "--preserve-champion",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Restore pre-existing registry champion after replay finishes (default: True).",
+    )
     args = parser.parse_args()
 
     panel = pd.read_parquet(resolve_uri(f"f12://processed/panel/{args.panel_version}/panel.parquet"))
@@ -48,6 +54,7 @@ def main() -> None:
         step_days=args.step_days,
         horizon=args.horizon,
         run_id=args.run_id,
+        preserve_champion=args.preserve_champion,
     )
 
 
