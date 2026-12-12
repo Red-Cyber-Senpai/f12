@@ -10,9 +10,66 @@ import numpy as np
 import pandas as pd
 
 from src.contracts.forecasting import Forecaster, HORIZON, validate_forecast_frame
+from src.evaluation.metrics import compute_metrics
 from src.forecasting.base import BaseForecaster, resolve_uri
 
 WEIGHTS_FILENAME = "ensemble_weights.json"
+
+
+def horizon_bucket_v2(step: int) -> str:
+    s = int(step)
+    if s <= 7:
+        return "h1_7"
+    if s <= 14:
+        return "h8_14"
+    return "h15_28"
+
+
+def _prune_and_renormalize(w: np.ndarray, min_weight: float = 0.05) -> np.ndarray:
+    w_clean = np.where(w >= min_weight, np.maximum(w, 0.0), 0.0)
+    total = float(np.sum(w_clean))
+    if total <= 0.0:
+        best_idx = int(np.argmax(w))
+        out = np.zeros_like(w, dtype=np.float64)
+        out[best_idx] = 1.0
+        return out
+    return w_clean / total
+
+
+def _fit_simplex_pinball(
+    q10_mat: np.ndarray,
+    q50_mat: np.ndarray,
+    q90_mat: np.ndarray,
+    y: np.ndarray,
+) -> np.ndarray:
+    from scipy.optimize import minimize
+
+    n_comps = q10_mat.shape[1]
+    if n_comps == 1:
+        return np.array([1.0], dtype=np.float64)
+
+    def _loss(w: np.ndarray) -> float:
+        p10 = q10_mat @ w
+        p50 = q50_mat @ w
+        p90 = q90_mat @ w
+        total = 0.0
+        for alpha, p in ((0.1, p10), (0.5, p50), (0.9, p90)):
+            diff = y - p
+            total += float(np.mean(np.where(diff >= 0, alpha * diff, (alpha - 1.0) * diff)))
+        return total / 3.0
+
+    w0 = np.full(n_comps, 1.0 / n_comps, dtype=np.float64)
+    res = minimize(
+        _loss,
+        w0,
+        method="SLSQP",
+        bounds=[(0.0, 1.0)] * n_comps,
+        constraints={"type": "eq", "fun": lambda w: float(np.sum(w) - 1.0)},
+        options={"maxiter": 100, "ftol": 1e-6},
+    )
+    if not res.success:
+        return w0
+    return np.clip(res.x, 0.0, 1.0)
 
 
 def _extract_family_map(panel: pd.DataFrame, series_ids: Sequence[str]) -> dict[str, str]:
@@ -67,6 +124,10 @@ class EnsembleRouter(BaseForecaster):
         self.lookback_windows = int(lookback_windows)
         self.horizon = int(horizon)
         self.weights: dict[str, dict[str, float]] = weights or {}
+        self.global_weights_: dict[str, float] = {}
+        self.family_bucket_weights_: dict[str, dict[str, dict[str, float]]] = {}
+        self.fallback_to_single_: bool = False
+        self.used_model_: str | None = None
         self.component_versions: dict[str, str] = {
             k: getattr(v, "version", "unknown") for k, v in self.components.items()
         }
@@ -137,6 +198,168 @@ class EnsembleRouter(BaseForecaster):
 
         self.weights = new_weights
         return self.weights
+
+    def fit_sparse_weights(
+        self,
+        component_forecasts: dict[str, pd.DataFrame],
+        actuals_panel: pd.DataFrame,
+        val_component_forecasts: dict[str, pd.DataFrame] | None = None,
+        val_actuals_panel: pd.DataFrame | None = None,
+        alpha_shrink: float = 0.5,
+        min_weight: float = 0.05,
+        min_rows: int = 30,
+    ) -> dict[str, Any]:
+        """Fit sparse simplex weights per (family, horizon_bucket) with shrinkage & fallback."""
+        if not component_forecasts:
+            raise ValueError("component_forecasts must not be empty.")
+
+        comp_names = list(component_forecasts.keys())
+        for cname, cdf in component_forecasts.items():
+            if "model_version" in cdf.columns and not cdf.empty:
+                self.component_versions[cname] = str(cdf["model_version"].iloc[0])
+
+        def _align(c_map: dict[str, pd.DataFrame], act_df: pd.DataFrame) -> pd.DataFrame:
+            act = act_df.copy()
+            act["_date"] = pd.to_datetime(act["date"]).dt.date
+            t_col = "sales" if "sales" in act.columns else "unit_sales"
+            base = c_map[comp_names[0]][["series_id", "cutoff", "date", "horizon_step"]].copy()
+            base["_date"] = pd.to_datetime(base["date"]).dt.date
+            base = base.merge(
+                act[["series_id", "_date", t_col]].rename(columns={t_col: "y"}),
+                on=["series_id", "_date"],
+                how="inner",
+            )
+            for cname in comp_names:
+                cdf = c_map[cname][["series_id", "cutoff", "horizon_step", "q10", "q50", "q90"]].rename(
+                    columns={
+                        "q10": f"{cname}__q10",
+                        "q50": f"{cname}__q50",
+                        "q90": f"{cname}__q90",
+                    }
+                )
+                base = base.merge(cdf, on=["series_id", "cutoff", "horizon_step"], how="inner")
+            sids = base["series_id"].unique().tolist()
+            fam_map = _extract_family_map(act_df, sids)
+            base["_family"] = base["series_id"].map(fam_map)
+            base["_bucket"] = base["horizon_step"].map(horizon_bucket_v2)
+            return base
+
+        train_df = _align(component_forecasts, actuals_panel)
+        if train_df.empty:
+            raise ValueError("No aligned training rows for fit_sparse_weights.")
+
+        q10_tr = np.column_stack([train_df[f"{c}__q10"].to_numpy(dtype=np.float64) for c in comp_names])
+        q50_tr = np.column_stack([train_df[f"{c}__q50"].to_numpy(dtype=np.float64) for c in comp_names])
+        q90_tr = np.column_stack([train_df[f"{c}__q90"].to_numpy(dtype=np.float64) for c in comp_names])
+        y_tr = train_df["y"].to_numpy(dtype=np.float64)
+
+        w_global = _prune_and_renormalize(_fit_simplex_pinball(q10_tr, q50_tr, q90_tr, y_tr), min_weight)
+        self.global_weights_ = {c: float(w) for c, w in zip(comp_names, w_global)}
+
+        fam_buckets: dict[str, dict[str, np.ndarray]] = {}
+        for (fam, bkt), grp in train_df.groupby(["_family", "_bucket"], sort=False):
+            if len(grp) < min_rows:
+                w_fb = w_global
+            else:
+                q10_l = np.column_stack([grp[f"{c}__q10"].to_numpy(dtype=np.float64) for c in comp_names])
+                q50_l = np.column_stack([grp[f"{c}__q50"].to_numpy(dtype=np.float64) for c in comp_names])
+                q90_l = np.column_stack([grp[f"{c}__q90"].to_numpy(dtype=np.float64) for c in comp_names])
+                y_l = grp["y"].to_numpy(dtype=np.float64)
+                w_local = _prune_and_renormalize(_fit_simplex_pinball(q10_l, q50_l, q90_l, y_l), min_weight)
+                w_shrunk = alpha_shrink * w_local + (1.0 - alpha_shrink) * w_global
+                w_fb = _prune_and_renormalize(w_shrunk, min_weight)
+            fam_buckets.setdefault(str(fam), {})[str(bkt)] = w_fb
+
+        val_df = (
+            _align(val_component_forecasts, val_actuals_panel)
+            if (val_component_forecasts is not None and val_actuals_panel is not None)
+            else train_df
+        )
+
+        # Overfit guard: keep per-family weights only if they beat global weights on validation
+        kept_fam_buckets: dict[str, dict[str, dict[str, float]]] = {}
+        for fam, grp in val_df.groupby("_family", sort=False):
+            fam_str = str(fam)
+            q10_v = np.column_stack([grp[f"{c}__q10"].to_numpy(dtype=np.float64) for c in comp_names])
+            q50_v = np.column_stack([grp[f"{c}__q50"].to_numpy(dtype=np.float64) for c in comp_names])
+            q90_v = np.column_stack([grp[f"{c}__q90"].to_numpy(dtype=np.float64) for c in comp_names])
+            y_v = grp["y"].to_numpy(dtype=np.float64)
+
+            wql_glob = compute_metrics(
+                pd.DataFrame({"y": y_v, "q10": q10_v @ w_global, "q50": q50_v @ w_global, "q90": q90_v @ w_global})
+            )["wql"]
+
+            bkts = grp["_bucket"].tolist()
+            w_rows = np.array([fam_buckets.get(fam_str, {}).get(b, w_global) for b in bkts], dtype=np.float64)
+            p10_f = np.sum(q10_v * w_rows, axis=1)
+            p50_f = np.sum(q50_v * w_rows, axis=1)
+            p90_f = np.sum(q90_v * w_rows, axis=1)
+            wql_fam = compute_metrics(pd.DataFrame({"y": y_v, "q10": p10_f, "q50": p50_f, "q90": p90_f}))["wql"]
+
+            if wql_fam < wql_glob - 1e-12:
+                kept_fam_buckets[fam_str] = {
+                    b: {c: float(val) for c, val in zip(comp_names, w_arr)}
+                    for b, w_arr in fam_buckets[fam_str].items()
+                }
+
+        self.family_bucket_weights_ = kept_fam_buckets
+
+        # Best-single-model fallback check on validation
+        q10_all = np.column_stack([val_df[f"{c}__q10"].to_numpy(dtype=np.float64) for c in comp_names])
+        q50_all = np.column_stack([val_df[f"{c}__q50"].to_numpy(dtype=np.float64) for c in comp_names])
+        q90_all = np.column_stack([val_df[f"{c}__q90"].to_numpy(dtype=np.float64) for c in comp_names])
+        y_all = val_df["y"].to_numpy(dtype=np.float64)
+
+        w_all_rows = np.array(
+            [
+                [
+                    self.family_bucket_weights_.get(str(f), {}).get(str(b), self.global_weights_).get(c, 0.0)
+                    for c in comp_names
+                ]
+                for f, b in zip(val_df["_family"], val_df["_bucket"])
+            ],
+            dtype=np.float64,
+        )
+        ens_wql = compute_metrics(
+            pd.DataFrame(
+                {
+                    "y": y_all,
+                    "q10": np.sum(q10_all * w_all_rows, axis=1),
+                    "q50": np.sum(q50_all * w_all_rows, axis=1),
+                    "q90": np.sum(q90_all * w_all_rows, axis=1),
+                }
+            )
+        )["wql"]
+
+        single_wqls = {
+            c: compute_metrics(
+                pd.DataFrame(
+                    {
+                        "y": y_all,
+                        "q10": val_df[f"{c}__q10"].to_numpy(dtype=np.float64),
+                        "q50": val_df[f"{c}__q50"].to_numpy(dtype=np.float64),
+                        "q90": val_df[f"{c}__q90"].to_numpy(dtype=np.float64),
+                    }
+                )
+            )["wql"]
+            for c in comp_names
+        }
+        best_single = min(single_wqls, key=lambda k: single_wqls[k])
+        if ens_wql >= single_wqls[best_single] - 1e-12:
+            self.fallback_to_single_ = True
+            self.used_model_ = best_single
+            self.global_weights_ = {c: (1.0 if c == best_single else 0.0) for c in comp_names}
+            self.family_bucket_weights_ = {}
+        else:
+            self.fallback_to_single_ = False
+            self.used_model_ = "ensemble_v2"
+
+        return {
+            "global_weights": self.global_weights_,
+            "family_weights": self.family_bucket_weights_,
+            "fallback_to_single": self.fallback_to_single_,
+            "used_model": self.used_model_,
+        }
 
     def fit(
         self,
@@ -219,13 +442,26 @@ class EnsembleRouter(BaseForecaster):
 
         # Build weight matrix (n_rows, n_comps)
         row_families = base_keys["series_id"].map(fam_map).tolist()
-        w_mat = np.array(
-            [
-                [self.weights.get(fam, uniform).get(c, 0.0) for c in comp_names]
-                for fam in row_families
-            ],
-            dtype=np.float64,
-        )
+        row_buckets = [horizon_bucket_v2(s) for s in base_keys["horizon_step"].tolist()]
+        if self.family_bucket_weights_ or self.global_weights_:
+            w_mat = np.array(
+                [
+                    [
+                        self.family_bucket_weights_.get(fam, {}).get(bkt, self.global_weights_).get(c, 0.0)
+                        for c in comp_names
+                    ]
+                    for fam, bkt in zip(row_families, row_buckets)
+                ],
+                dtype=np.float64,
+            )
+        else:
+            w_mat = np.array(
+                [
+                    [self.weights.get(fam, uniform).get(c, 0.0) for c in comp_names]
+                    for fam in row_families
+                ],
+                dtype=np.float64,
+            )
         row_sums = np.sum(w_mat, axis=1, keepdims=True)
         w_mat = np.where(row_sums > 0, w_mat / np.maximum(row_sums, 1e-12), 1.0 / len(comp_names))
 
@@ -275,6 +511,10 @@ class EnsembleRouter(BaseForecaster):
         target_dir = resolve_uri(uri)
         payload = {
             "weights": self.weights,
+            "global_weights": self.global_weights_,
+            "family_weights": self.family_bucket_weights_,
+            "fallback_to_single": self.fallback_to_single_,
+            "used_model": self.used_model_,
             "temperature": self.temperature,
             "lookback_windows": self.lookback_windows,
             "component_versions": self.component_versions,
@@ -292,6 +532,10 @@ class EnsembleRouter(BaseForecaster):
         if weights_path.exists():
             payload = json.loads(weights_path.read_text(encoding="utf-8"))
             obj.weights = payload.get("weights", {})
+            obj.global_weights_ = payload.get("global_weights", {})
+            obj.family_bucket_weights_ = payload.get("family_weights", {})
+            obj.fallback_to_single_ = bool(payload.get("fallback_to_single", False))
+            obj.used_model_ = payload.get("used_model")
             obj.temperature = float(payload.get("temperature", obj.temperature))
             obj.lookback_windows = int(payload.get("lookback_windows", obj.lookback_windows))
             obj.component_versions = payload.get("component_versions", {})
