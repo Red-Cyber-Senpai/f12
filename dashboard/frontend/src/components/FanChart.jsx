@@ -1,41 +1,88 @@
 import React from "react";
+import {
+  Area,
+  CartesianGrid,
+  ComposedChart,
+  Line,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 
-export default function FanChart({ history = [], forecast = [] }) {
-  if (!history.length && !forecast.length) {
+export default function FanChart({ history = [], forecast = [], cutoff }) {
+  const data = [
+    ...history.map((h) => ({
+      date: h.date,
+      actual: h.sales,
+    })),
+    ...forecast.map((f) => ({
+      date: f.date,
+      q10: f.q10,
+      q50: f.q50,
+      q90: f.q90,
+      band: [f.q10, f.q90],
+    })),
+  ];
+
+  if (data.length === 0) {
     return (
-      <div style={{ padding: "24px", border: "1px dashed #cbd5e1", borderRadius: "8px", color: "#64748b" }}>
-        No series data available.
+      <div className="flex h-72 items-center justify-center rounded-lg border border-slate-800 bg-slate-900/50 text-sm text-slate-400">
+        No forecast data available for this series.
       </div>
     );
   }
 
   return (
-    <div style={{ border: "1px solid #e2e8f0", borderRadius: "8px", padding: "16px", background: "#fff" }}>
-      <h3 style={{ margin: "0 0 12px 0", fontSize: "15px" }}>
-        Forecast &amp; 80% Prediction Interval (Q10 / Q50 / Q90)
-      </h3>
-      <div style={{ overflowX: "auto" }}>
-        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "13px" }}>
-          <thead>
-            <tr style={{ borderBottom: "1px solid #e2e8f0", textAlign: "left" }}>
-              <th style={{ padding: "6px 8px" }}>Date</th>
-              <th style={{ padding: "6px 8px" }}>Q10</th>
-              <th style={{ padding: "6px 8px" }}>Q50 (Median)</th>
-              <th style={{ padding: "6px 8px" }}>Q90</th>
-            </tr>
-          </thead>
-          <tbody>
-            {forecast.map((row, idx) => (
-              <tr key={row.date || idx} style={{ borderBottom: "1px solid #f1f5f9" }}>
-                <td style={{ padding: "6px 8px" }}>{row.date}</td>
-                <td style={{ padding: "6px 8px" }}>{Number(row.q10 ?? 0).toFixed(2)}</td>
-                <td style={{ padding: "6px 8px", fontWeight: 600 }}>{Number(row.q50 ?? 0).toFixed(2)}</td>
-                <td style={{ padding: "6px 8px" }}>{Number(row.q90 ?? 0).toFixed(2)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+    <div className="h-80 w-full rounded-lg border border-slate-800 bg-slate-900/50 p-4">
+      <ResponsiveContainer width="100%" height="100%">
+        <ComposedChart data={data} margin={{ top: 10, right: 20, left: 0, bottom: 0 }}>
+          <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+          <XAxis dataKey="date" tick={{ fill: "#94a3b8", fontSize: 11 }} minTickGap={24} />
+          <YAxis tick={{ fill: "#94a3b8", fontSize: 11 }} />
+          <Tooltip
+            contentStyle={{
+              backgroundColor: "#0f172a",
+              borderColor: "#334155",
+              color: "#f8fafc",
+              fontSize: "12px",
+            }}
+          />
+          {cutoff && (
+            <ReferenceLine
+              x={cutoff}
+              stroke="#f59e0b"
+              strokeDasharray="4 4"
+              label={{ value: "Cutoff", fill: "#f59e0b", fontSize: 11, position: "top" }}
+            />
+          )}
+          <Area
+            type="monotone"
+            dataKey="band"
+            stroke="none"
+            fill="#38bdf8"
+            fillOpacity={0.2}
+            name="P10–P90 Band"
+          />
+          <Line
+            type="monotone"
+            dataKey="actual"
+            stroke="#e2e8f0"
+            strokeWidth={2}
+            dot={false}
+            name="Actual Sales"
+          />
+          <Line
+            type="monotone"
+            dataKey="q50"
+            stroke="#38bdf8"
+            strokeWidth={2}
+            dot={false}
+            name="Forecast P50"
+          />
+        </ComposedChart>
+      </ResponsiveContainer>
     </div>
   );
 }
