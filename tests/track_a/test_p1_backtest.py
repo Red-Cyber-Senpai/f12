@@ -85,3 +85,17 @@ def test_p1_backtest_cli_help_no_torch() -> None:
         check=False,
     )
     assert proc.returncode == 0, f"stderr: {proc.stderr}"
+
+
+def test_parse_cutoffs_ext() -> None:
+    from scripts.track_a.run_p1_backtest import _parse_cutoffs
+    from src.contracts.panel import BACKTEST_CUTOFFS_EXT
+
+    assert _parse_cutoffs(None) is None
+    ext = _parse_cutoffs("ext")
+    assert ext == list(BACKTEST_CUTOFFS_EXT)
+    assert len(ext) == 12
+    assert _parse_cutoffs("2017-01-31,2017-02-28") == [
+        pd.Timestamp("2017-01-31").date(),
+        pd.Timestamp("2017-02-28").date(),
+    ]
