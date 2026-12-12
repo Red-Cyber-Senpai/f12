@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "champion": "ens-2017.07.18-01",
+  "models": [
+    {
+      "version": "ens-2017.07.18-01",
+      "model_type": "ensemble",
+      "artifact_uri": "f12://models/ensemble/ens-2017.07.18-01/",
+      "panel_version": "v1",
+      "train_end": "2017-06-20",
+      "status": "champion",
+      "created_at": "2017-07-18T00:00:00Z",
+      "components": [
+        "lgbm_quantile-2017.07.18-01"
+      ],
+      "parent_version": null,
+      "metrics": {
+        "wql": 0.11,
+        "mase": 0.72,
+        "coverage_80": 0.82
+      },
+      "notes": "offline fixture champion"
+    },
+    {
+      "version": "lgbm_quantile-2017.07.18-01",
+      "model_type": "lgbm_quantile",
+      "artifact_uri": "f12://models/lgbm_quantile/lgbm_quantile-2017.07.18-01/",
+      "panel_version": "v1",
+      "train_end": "2017-06-20",
+      "status": "challenger",
+      "created_at": "2017-07-18T00:00:00Z",
+      "components": [],
+      "parent_version": null,
+      "metrics": {
+        "wql": 0.13,
+        "mase": 0.79,
+        "coverage_80": 0.8
+      },
+      "notes": "offline fixture challenger"
+    }
+  ]
+}
