@@ -37,7 +37,7 @@ export default function FanChart({ history = [], forecast = [], cutoff }) {
   return (
     <div className="h-80 w-full rounded-lg border border-slate-800 bg-slate-900/50 p-4">
       <ResponsiveContainer width="100%" height="100%">
-        <ComposedChart data={data} margin={{ top: 10, right: 20, left: 0, bottom: 0 }}>
+        <ComposedChart data={data} margin={{ top: 24, right: 20, left: 0, bottom: 0 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
           <XAxis dataKey="date" tick={{ fill: "#94a3b8", fontSize: 11 }} minTickGap={24} />
           <YAxis tick={{ fill: "#94a3b8", fontSize: 11 }} />

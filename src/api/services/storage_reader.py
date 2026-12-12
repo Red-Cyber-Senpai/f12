@@ -280,3 +280,53 @@ def get_error_summary(as_of: str | None = None) -> dict[str, Any]:
         "mean_ae": float(df["ae"].mean()),
         "coverage_80": float(df["covered_80"].mean()),
     }
+
+
+def get_signals_status() -> dict[str, Any]:
+    meta_uri = "f12://processed/panel/v1/panel_meta.json"
+    if not storage.exists(meta_uri):
+        raise FileNotFoundError("panel_meta.json not found.")
+    meta = storage.read_json(meta_uri)
+    date_max_str = str(meta.get("date_max", ""))
+    date_max = pd.to_datetime(date_max_str).date() if date_max_str else None
+    raw_signals = meta.get("signals", {})
+
+    signals_out: list[dict[str, Any]] = []
+    for source, info in raw_signals.items():
+        last_date_str = info.get("last_date")
+        lag_days = int(info.get("lag_days", 0))
+        stale = False
+        if date_max is not None and last_date_str:
+            last_dt = pd.to_datetime(last_date_str).date()
+            stale = (date_max - last_dt).days > lag_days
+        signals_out.append(
+            {
+                "source": source,
+                "coverage_pct": float(info.get("coverage_pct", 0.0)),
+                "last_date": last_date_str,
+                "lag_days": lag_days,
+                "stale": stale,
+            }
+        )
+    return {"date_max": date_max_str, "signals": signals_out}
+
+
+def get_series_signals(series_id: str, days: int = 90) -> dict[str, Any]:
+    df = _load_panel_cached(_env_key())
+    sub = df[df["series_id"] == series_id].sort_values("date_str")
+    if sub.empty:
+        raise KeyError(f"Series '{series_id}' not found in panel.")
+    if days > 0:
+        sub = sub.tail(days)
+
+    points = [
+        {
+            "date": str(r["date_str"]),
+            "temp_max_c": None if pd.isna(r["temp_max_c"]) else float(r["temp_max_c"]),
+            "precip_mm": None if pd.isna(r["precip_mm"]) else float(r["precip_mm"]),
+            "search_index": None if pd.isna(r["search_index"]) else float(r["search_index"]),
+            "oil_price": None if pd.isna(r["oil_price"]) else float(r["oil_price"]),
+        }
+        for _, r in sub.iterrows()
+    ]
+    return {"series_id": series_id, "points": points}

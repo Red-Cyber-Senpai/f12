@@ -86,6 +86,22 @@ def test_models_adaptation_and_monitoring(client: TestClient) -> None:
     assert r_err.json()["n_rows"] > 0
 
 
+def test_signals_endpoints(client: TestClient) -> None:
+    r = client.get("/api/v1/signals")
+    assert r.status_code == 200
+    body = r.json()
+    assert "signals" in body
+
+    r_ser = client.get("/api/v1/signals/1__GROCERY I?days=30")
+    assert r_ser.status_code == 200
+    ser_body = r_ser.json()
+    assert ser_body["series_id"] == "1__GROCERY I"
+    assert len(ser_body["points"]) == 30
+
+    r_404 = client.get("/api/v1/signals/999__UNKNOWN")
+    assert r_404.status_code == 404
+
+
 def test_api_import_no_torch() -> None:
     proc = subprocess.run(
         [

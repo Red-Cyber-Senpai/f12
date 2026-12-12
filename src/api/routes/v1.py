@@ -96,3 +96,22 @@ def monitoring_errors(as_of: str | None = Query(default=None)) -> dict[str, Any]
         return storage_reader.get_error_summary(as_of=as_of)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/signals")
+def signals_status() -> dict[str, Any]:
+    try:
+        return storage_reader.get_signals_status()
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/signals/{series_id}")
+def series_signals(
+    series_id: str,
+    days: int = Query(default=90, ge=1, le=3650),
+) -> dict[str, Any]:
+    try:
+        return storage_reader.get_series_signals(series_id=series_id, days=days)
+    except (FileNotFoundError, KeyError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
