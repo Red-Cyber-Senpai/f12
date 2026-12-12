@@ -8,6 +8,7 @@ from typing import Any, Sequence
 import numpy as np
 import pandas as pd
 
+from src.adaptation.shock_classifier import classify_shock
 from src.contracts.adaptation import (
     CovariateDriftEvent,
     DriftReport,
@@ -197,6 +198,13 @@ def detect_drift(
         trigger=trigger,
         trigger_reason=trigger_reason,
     )
+    history = cfg.get("report_history", [])
+    shock_class, persistence_windows = classify_shock(
+        [*history, report],
+        drift_share_threshold=share_thresh,
+    )
+    report.shock_class = shock_class
+    report.persistence_windows = persistence_windows
     validate_drift_report(report)
     return report
 
