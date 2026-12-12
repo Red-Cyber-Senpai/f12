@@ -1,0 +1,31 @@
+clusters:
+  groceries_staples:
+    keywords: ["supermercado", "arroz", "aceite", "azucar", "fideos"]
+    families: ["GROCERY I", "GROCERY II", "DELI", "PREPARED FOODS", "FROZEN FOODS"]
+  beverages:
+    keywords: ["bebidas", "gaseosa", "jugo", "agua", "cerveza"]
+    families: ["BEVERAGES", "LIQUOR,WINE,BEER"]
+  dairy_bakery:
+    keywords: ["leche", "queso", "yogurt", "pan", "panaderia"]
+    families: ["DAIRY", "BREAD/BAKERY", "EGGS"]
+  fresh_produce:
+    keywords: ["frutas", "verduras", "papas", "tomate", "platano"]
+    families: ["PRODUCE"]
+  meat_seafood:
+    keywords: ["carne", "pollo", "res", "pescado", "mariscos"]
+    families: ["MEATS", "POULTRY", "SEAFOOD"]
+  cleaning_home:
+    keywords: ["detergente", "limpieza", "cloro", "desinfectante"]
+    families: ["CLEANING", "HOME CARE", "LAWN AND GARDEN"]
+  personal_care:
+    keywords: ["shampoo", "jabon", "pasta dental", "desodorante", "cosmeticos"]
+    families: ["PERSONAL CARE", "BEAUTY", "BABY CARE"]
+  home_kitchen:
+    keywords: ["electrodomesticos", "cocina", "vajilla", "ferreteria"]
+    families: ["HOME APPLIANCES", "HOME AND KITCHEN I", "HOME AND KITCHEN II", "HARDWARE"]
+  stationery_media:
+    keywords: ["utiles escolares", "cuadernos", "libros", "revistas"]
+    families: ["SCHOOL AND OFFICE SUPPLIES", "BOOKS", "MAGAZINES"]
+  lifestyle_pets:
+    keywords: ["comida para perros", "juguetes", "ropa", "autos", "celebracion"]
+    families: ["PET SUPPLIES", "PLAYERS AND ELECTRONICS", "CELEBRATION", "LADIESWEAR", "LINGERIE", "AUTOMOTIVE"]
