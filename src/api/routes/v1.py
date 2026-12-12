@@ -83,6 +83,16 @@ def adaptation_events(limit: int = Query(default=50, ge=1, le=500)) -> list[dict
     return storage_reader.get_adaptation_events(limit=limit)
 
 
+@router.get("/adaptation/replay-summary")
+def adaptation_replay_summary() -> dict[str, Any]:
+    return storage_reader.get_replay_summary()
+
+
+@router.get("/pipeline/status")
+def pipeline_status() -> dict[str, Any]:
+    return storage_reader.get_pipeline_status()
+
+
 @router.get("/monitoring/drift")
 def monitoring_drift(as_of: str | None = Query(default=None)) -> dict[str, Any]:
     try:
@@ -127,6 +137,11 @@ def signals_status() -> dict[str, Any]:
         return storage_reader.get_signals_status()
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/signals/ablation")
+def signals_ablation() -> dict[str, Any]:
+    return storage_reader.get_signal_ablation()
 
 
 @router.get("/signals/{series_id:path}")

@@ -403,6 +403,109 @@ def get_worst_series_errors(limit: int = 15, as_of: str | None = None) -> list[d
     return rows[:limit]
 
 
+def get_replay_summary() -> dict[str, Any]:
+    candidates = [
+        Path("experiments/p5_replay_summary.csv"),
+    ]
+    try:
+        candidates.append(storage.data_root() / "experiments" / "reports" / "p5_replay_summary.csv")
+    except RuntimeError:
+        pass
+
+    for path in candidates:
+        if path.exists():
+            df = pd.read_csv(path)
+            return {
+                "available": True,
+                "source": str(path),
+                "rows": df.to_dict(orient="records"),
+            }
+
+    if os.environ.get("F12_OFFLINE", "").strip().lower() in {"1", "true", "yes"}:
+        return {
+            "available": True,
+            "source": "offline_fixture",
+            "rows": [
+                {"policy": "static", "overall_wql": 0.082, "post_eq_wql": 0.145, "coverage_80": 0.71},
+                {"policy": "tier1_only", "overall_wql": 0.074, "post_eq_wql": 0.118, "coverage_80": 0.79},
+                {"policy": "two_tier", "overall_wql": 0.068, "post_eq_wql": 0.095, "coverage_80": 0.81},
+            ],
+        }
+    return {"available": False, "source": None, "rows": []}
+
+
+def get_pipeline_status() -> dict[str, Any]:
+    uri = "f12://monitoring/pipeline/last_run.json"
+    try:
+        if not storage.exists(uri):
+            return {"available": False, "stages": []}
+        manifest = storage.read_json(uri)
+        validate_pipeline_manifest(manifest)
+        return {"available": True, **manifest}
+    except Exception:  # noqa: BLE001
+        return {"available": False, "stages": []}
+
+
+def get_signal_ablation() -> dict[str, Any]:
+    panel_signals: dict[str, Any] = {}
+    for meta_uri in ("f12://processed/panel/v2/panel_meta.json", "f12://processed/panel/v1/panel_meta.json"):
+        try:
+            if storage.exists(meta_uri):
+                meta = storage.read_json(meta_uri)
+                panel_signals = {
+                    "search_trends": meta.get("signals", {}).get("search_trends", {}),
+                    "weather_fc_method": meta.get("weather_fc_method"),
+                }
+                break
+        except RuntimeError:
+            pass
+
+    candidates = [Path("reports/signal_ablation_v2.csv")]
+    try:
+        candidates.append(storage.data_root() / "reports" / "signal_ablation_v2.csv")
+    except RuntimeError:
+        pass
+
+    for path in candidates:
+        if path.exists():
+            df = pd.read_csv(path)
+            return {
+                "available": True,
+                "source": str(path),
+                "rows": df.to_dict(orient="records"),
+                "panel_signals": panel_signals,
+            }
+
+    if os.environ.get("F12_OFFLINE", "").strip().lower() in {"1", "true", "yes"}:
+        return {
+            "available": True,
+            "source": "offline_fixture",
+            "rows": [
+                {
+                    "dropped_source": "weather",
+                    "delta_wql": 0.0042,
+                    "delta_wql_ci_low": 0.0018,
+                    "delta_wql_ci_high": 0.0067,
+                    "delta_mae": 0.35,
+                    "delta_coverage_80": -0.012,
+                    "significant": True,
+                },
+                {
+                    "dropped_source": "search_trends",
+                    "delta_wql": 0.0004,
+                    "delta_wql_ci_low": -0.0011,
+                    "delta_wql_ci_high": 0.0019,
+                    "delta_mae": 0.02,
+                    "delta_coverage_80": -0.001,
+                    "significant": False,
+                },
+            ],
+            "panel_signals": panel_signals,
+        }
+
+    return {"available": False, "source": None, "rows": [], "panel_signals": panel_signals}
+
+
 def get_signals_status() -> dict[str, Any]:
     meta_uri = "f12://processed/panel/v1/panel_meta.json"
     if not storage.exists(meta_uri):
