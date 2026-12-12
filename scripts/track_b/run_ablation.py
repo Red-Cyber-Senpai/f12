@@ -4,17 +4,26 @@ from __future__ import annotations
 
 import argparse
 from datetime import date
+from pathlib import Path
 
 import pandas as pd
 
 from src.common import storage
 from src.contracts import HORIZON
 from src.contracts.panel import HOLDOUT_CUTOFF
-from src.evaluation.ablation import publish_ablation_report, run_signal_ablation
+from src.evaluation.ablation import (
+    publish_ablation_report,
+    run_signal_ablation,
+    run_study_ablation,
+)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run LightGBM signal ablation study.")
+    parser.add_argument("--study", default=None, help="Study name under f12://experiments/ablation/{study}/.")
+    parser.add_argument("--output", default=None, help="Output CSV path or f12:// URI for --study mode.")
+    parser.add_argument("--n-boot", type=int, default=1000, help="Bootstrap draws (default: 1000).")
+    parser.add_argument("--seed", type=int, default=42, help="Bootstrap RNG seed (default: 42).")
     parser.add_argument("--panel-version", default="v1", help="Panel version (default: v1).")
     parser.add_argument(
         "--cutoff",
@@ -29,6 +38,17 @@ def main() -> None:
         help="Output f12:// URI for ablation CSV.",
     )
     args = parser.parse_args()
+
+    if args.study:
+        df = run_study_ablation(args.study, n_boot=args.n_boot, seed=args.seed)
+        out_target = args.output or f"f12://experiments/ablation/{args.study}/summary_ci.csv"
+        if out_target.startswith("f12://"):
+            publish_ablation_report(df, output_uri=out_target)
+        else:
+            Path(out_target).parent.mkdir(parents=True, exist_ok=True)
+            df.to_csv(out_target, index=False)
+        print(f"Published study '{args.study}' ablation CI report to {out_target}")
+        return
 
     panel_df = pd.read_parquet(
         storage.resolve(f"f12://processed/panel/{args.panel_version}/panel.parquet")

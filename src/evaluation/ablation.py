@@ -166,3 +166,87 @@ def publish_ablation_report(
     json_uri = output_uri.rsplit(".", 1)[0] + ".json"
     storage.write_json(ablation_df.to_dict(orient="records"), json_uri)
     return output_uri
+
+
+def compute_paired_ablation_ci(
+    baseline_df: pd.DataFrame,
+    dropped_df: pd.DataFrame,
+    *,
+    n_boot: int = 1000,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Compute paired (cutoff, series_id) block-bootstrap 95% CIs for dropped vs baseline."""
+    base_m = compute_metrics(baseline_df)
+    drop_m = compute_metrics(dropped_df)
+
+    delta_wql = float(drop_m["wql"] - base_m["wql"])
+    delta_mae = float(drop_m["mae"] - base_m["mae"])
+    delta_cov = float(drop_m["coverage_80"] - base_m["coverage_80"])
+
+    b_grp = {k: g for k, g in baseline_df.groupby(["cutoff", "series_id"], sort=True)}
+    d_grp = {k: g for k, g in dropped_df.groupby(["cutoff", "series_id"], sort=True)}
+    keys = sorted(set(b_grp.keys()) & set(d_grp.keys()))
+    if not keys:
+        raise ValueError("No paired (cutoff, series_id) blocks between baseline and dropped frames.")
+
+    rng = np.random.default_rng(seed)
+    n_blocks = len(keys)
+    boot_wql = np.empty(n_boot, dtype=np.float64)
+    boot_mae = np.empty(n_boot, dtype=np.float64)
+    boot_cov = np.empty(n_boot, dtype=np.float64)
+
+    for b in range(n_boot):
+        idx = rng.integers(0, n_blocks, size=n_blocks)
+        b_sample = pd.concat([b_grp[keys[i]] for i in idx], ignore_index=True)
+        d_sample = pd.concat([d_grp[keys[i]] for i in idx], ignore_index=True)
+        bm = compute_metrics(b_sample)
+        dm = compute_metrics(d_sample)
+        boot_wql[b] = dm["wql"] - bm["wql"]
+        boot_mae[b] = dm["mae"] - bm["mae"]
+        boot_cov[b] = dm["coverage_80"] - bm["coverage_80"]
+
+    wql_lo, wql_hi = np.percentile(boot_wql, [2.5, 97.5])
+    mae_lo, mae_hi = np.percentile(boot_mae, [2.5, 97.5])
+    cov_lo, cov_hi = np.percentile(boot_cov, [2.5, 97.5])
+
+    return {
+        "baseline_wql": float(base_m["wql"]),
+        "dropped_wql": float(drop_m["wql"]),
+        "delta_wql": delta_wql,
+        "delta_wql_ci_low": float(wql_lo),
+        "delta_wql_ci_high": float(wql_hi),
+        "delta_mae": delta_mae,
+        "delta_mae_ci_low": float(mae_lo),
+        "delta_mae_ci_high": float(mae_hi),
+        "delta_coverage_80": delta_cov,
+        "delta_coverage_80_ci_low": float(cov_lo),
+        "delta_coverage_80_ci_high": float(cov_hi),
+        "significant": bool(wql_lo > 0.0 or wql_hi < 0.0),
+    }
+
+
+def run_study_ablation(
+    study: str,
+    *,
+    n_boot: int = 1000,
+    seed: int = 42,
+) -> pd.DataFrame:
+    """Aggregate per-cutoff C5 error frames for a study and compute paired bootstrap CIs."""
+    study_root = storage.data_root() / "experiments" / "ablation" / study
+    base_files = sorted((study_root / "none").glob("errors_*.parquet"))
+    if not base_files:
+        raise FileNotFoundError(f"No baseline errors_*.parquet found under '{study_root / 'none'}'")
+    baseline_df = pd.concat([pd.read_parquet(p) for p in base_files], ignore_index=True)
+
+    rows: list[dict[str, Any]] = []
+    for sub in sorted(study_root.iterdir()):
+        if not sub.is_dir() or sub.name == "none":
+            continue
+        files = sorted(sub.glob("errors_*.parquet"))
+        if not files:
+            continue
+        dropped_df = pd.concat([pd.read_parquet(p) for p in files], ignore_index=True)
+        res = compute_paired_ablation_ci(baseline_df, dropped_df, n_boot=n_boot, seed=seed)
+        rows.append({"dropped_source": sub.name, **res})
+
+    return pd.DataFrame(rows)
