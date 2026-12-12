@@ -103,8 +103,24 @@ def resolve(uri: str | Path, *, cache: bool = True) -> Path:
 resolve_uri = resolve
 
 
-def publish(local_path: Path | str, uri: str) -> str:
-    """Atomically copy a local file to the target f12:// URI (or local path)."""
+def publish(local_path: Path | str, uri: str | bytes) -> str:
+    """Atomically copy a local file (or write raw bytes) to the target f12:// URI."""
+    if isinstance(uri, (bytes, bytearray)):
+        target_uri = str(local_path)
+        is_f12, rel_or_path = _target_path(target_uri)
+        dst = (data_root() / rel_or_path) if is_f12 else rel_or_path
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(prefix=".tmp_", dir=str(dst.parent))
+        tmp_path = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(uri)
+            os.replace(tmp_path, dst)
+        except BaseException:
+            tmp_path.unlink(missing_ok=True)
+            raise
+        return target_uri
+
     src = Path(local_path)
     if not src.exists():
         raise FileNotFoundError(f"Source file does not exist: '{src}'")
