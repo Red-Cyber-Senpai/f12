@@ -58,7 +58,7 @@ def _write_synthetic_panel(root: Path, n_series: int = 2, n_days: int = 90) -> p
                 }
             )
     df = pd.DataFrame(rows)
-    panel_dir = root / "panel" / "v1"
+    panel_dir = root / "processed" / "panel" / "v1"
     panel_dir.mkdir(parents=True, exist_ok=True)
     df.to_parquet(panel_dir / "panel.parquet", index=False)
     return df

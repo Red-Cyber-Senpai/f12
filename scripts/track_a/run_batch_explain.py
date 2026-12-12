@@ -86,7 +86,7 @@ def run_batch_explain(
 
     resolved_model = model_spec or (latest_ptr.model_version if latest_ptr else "champion")
 
-    panel = pd.read_parquet(resolve_uri(f"f12://panel/{panel_version}/panel.parquet"))
+    panel = pd.read_parquet(resolve_uri(f"f12://processed/panel/{panel_version}/panel.parquet"))
 
     if resolved_model == "champion":
         from src.registry.registry import get_champion

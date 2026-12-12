@@ -24,7 +24,7 @@ def main() -> None:
     parser.add_argument("--run-id", default=None, help="Optional explicit run_id.")
     args = parser.parse_args()
 
-    panel = pd.read_parquet(resolve_uri(f"f12://panel/{args.panel_version}/panel.parquet"))
+    panel = pd.read_parquet(resolve_uri(f"f12://processed/panel/{args.panel_version}/panel.parquet"))
 
     if args.model in KNOWN_FORECASTERS:
         initial_model = build_forecaster(args.model)

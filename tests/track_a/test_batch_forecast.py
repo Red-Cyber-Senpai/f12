@@ -56,7 +56,7 @@ def _write_synthetic_panel(root: Path, n_series: int = 2, n_days: int = 90) -> N
                     "is_closed": 0,
                 }
             )
-    panel_dir = root / "panel" / "v1"
+    panel_dir = root / "processed" / "panel" / "v1"
     panel_dir.mkdir(parents=True, exist_ok=True)
     pd.DataFrame(rows).to_parquet(panel_dir / "panel.parquet", index=False)
 
@@ -112,3 +112,26 @@ def test_batch_forecast_cli_help_no_torch() -> None:
         check=False,
     )
     assert proc.returncode == 0, f"stderr: {proc.stderr}"
+
+
+def test_offline_b11_fixture_with_lgbm(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("F12_OFFLINE", "1")
+    monkeypatch.delenv("F12_DATA_ROOT", raising=False)
+
+    from src.common.storage import resolve
+    from src.forecasting.features import build_direct_features
+    from src.forecasting.lgbm_quantile_forecaster import LGBMQuantileForecaster
+
+    panel_path = resolve("f12://processed/panel/v1/panel.parquet")
+    assert panel_path.exists()
+    panel = pd.read_parquet(panel_path)
+
+    max_date = pd.to_datetime(panel["date"]).max().date()
+    cutoff = max_date - timedelta(days=28)
+
+    feats = build_direct_features(panel, cutoff=cutoff, horizon=28)
+    assert not feats.empty
+
+    model = LGBMQuantileForecaster(n_estimators=10).fit(panel, train_end=cutoff)
+    preds = model.predict(panel, cutoff=cutoff, horizon=28)
+    validate_forecast_frame(preds)

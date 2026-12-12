@@ -70,7 +70,7 @@ def run_batch_forecast(
     series_ids: Sequence[str] | None = None,
 ) -> tuple[pd.DataFrame, LatestPointer]:
     """Run batch forecast for cutoff, validate C3, and publish parquet + LATEST.json."""
-    panel_uri = f"f12://panel/{panel_version}/panel.parquet"
+    panel_uri = f"f12://processed/panel/{panel_version}/panel.parquet"
     panel_path = resolve_uri(panel_uri)
     panel = pd.read_parquet(panel_path)
 
