@@ -102,6 +102,58 @@ def test_signals_endpoints(client: TestClient) -> None:
     assert r_404.status_code == 404
 
 
+def test_series_id_with_slash_routes(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from src.api.services import storage_reader
+
+    monkeypatch.setattr(
+        storage_reader,
+        "get_forecast",
+        lambda series_id, run_id="latest", history_days=90: ForecastResponse(
+            series_id=series_id,
+            model_version="ens-1",
+            cutoff="2017-07-18",
+            history=[],
+            forecast=[],
+        ),
+    )
+    monkeypatch.setattr(
+        storage_reader,
+        "get_local_explain",
+        lambda series_id, target_date=None: ExplainResponse(
+            series_id=series_id,
+            date="2017-07-19",
+            model_version="ens-1",
+            base_value=10.0,
+            prediction=12.0,
+            contributions=[],
+            by_source=[],
+        ),
+    )
+    monkeypatch.setattr(
+        storage_reader,
+        "get_series_signals",
+        lambda series_id, days=90: {"series_id": series_id, "points": []},
+    )
+
+    for path in (
+        "/api/v1/forecast/1__BREAD/BAKERY",
+        "/api/v1/explain/1__BREAD/BAKERY",
+        "/api/v1/signals/1__BREAD/BAKERY",
+    ):
+        resp = client.get(path)
+        assert resp.status_code == 200
+        assert resp.json()["series_id"] == "1__BREAD/BAKERY"
+
+
+def test_monitoring_errors_normalized_wql(client: TestClient) -> None:
+    r = client.get("/api/v1/monitoring/errors")
+    assert r.status_code == 200
+    body = r.json()
+    assert 0.0 <= body["mean_wql"] < 1.0
+
+
 def test_api_import_no_torch() -> None:
     proc = subprocess.run(
         [
