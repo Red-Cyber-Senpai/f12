@@ -1,21 +1,63 @@
+"""CLI for realized forecast evaluation and C5 error publishing (B1.4)."""
+
+from __future__ import annotations
+
 import argparse
 import json
+import tempfile
+from pathlib import Path
+
 import pandas as pd
 
-from src.evaluation.backtest import rolling_origin_backtest
-from src.evaluation.baselines import seasonal_naive_forecast
+from src.common import storage
+from src.evaluation.errors import score_forecasts
 
 
-def main():
-    parser = argparse.ArgumentParser(description="F12 Evaluation CLI")
-    parser.add_argument("--panel", required=True, help="Path to panel parquet")
-    parser.add_argument("--cutoffs", nargs="+", required=True, help="Cutoff dates YYYY-MM-DD")
-    parser.add_argument("--horizon", type=int, default=16)
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Score C3 forecasts against C1 panel and publish C5 errors.")
+    parser.add_argument(
+        "--forecasts",
+        default=None,
+        help="URI or path to forecasts.parquet (defaults to f12://predictions/LATEST.json).",
+    )
+    parser.add_argument(
+        "--run-id",
+        default=None,
+        help="Run ID under f12://predictions/{run_id}/forecasts.parquet.",
+    )
+    parser.add_argument(
+        "--panel-version",
+        default="v1",
+        help="Panel version under f12://processed/panel/{version}/panel.parquet (default: v1).",
+    )
+    parser.add_argument(
+        "--as-of",
+        default=None,
+        help="As-of date for publishing f12://monitoring/errors/{as_of}.parquet.",
+    )
     args = parser.parse_args()
 
-    panel_df = pd.read_parquet(args.panel)
-    res = rolling_origin_backtest(panel_df, seasonal_naive_forecast, args.cutoffs, horizon=args.horizon)
-    print(json.dumps(res, indent=2))
+    if args.forecasts:
+        forecasts_uri = args.forecasts
+    elif args.run_id:
+        forecasts_uri = f"f12://predictions/{args.run_id}/forecasts.parquet"
+    else:
+        latest = storage.read_json("f12://predictions/LATEST.json")
+        forecasts_uri = latest["forecasts_uri"]
+
+    forecasts_df = pd.read_parquet(storage.resolve(forecasts_uri))
+    panel_df = pd.read_parquet(storage.resolve(f"f12://processed/panel/{args.panel_version}/panel.parquet"))
+
+    errors_df, summary = score_forecasts(forecasts_df, panel_df)
+    as_of = args.as_of or str(pd.to_datetime(errors_df["cutoff"]).max().date())
+    errors_uri = f"f12://monitoring/errors/{as_of}.parquet"
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        tmp_path = Path(tmp_dir) / f"{as_of}.parquet"
+        errors_df.to_parquet(tmp_path, index=False)
+        storage.publish(tmp_path, errors_uri)
+
+    print(json.dumps({"errors_uri": errors_uri, "overall": summary["overall"]}, indent=2))
 
 
 if __name__ == "__main__":
