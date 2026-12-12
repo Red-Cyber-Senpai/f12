@@ -11,6 +11,7 @@ from typing import Any
 import pandas as pd
 
 from src.common import storage
+from src.evaluation.metrics import compute_metrics
 from src.contracts.api import (
     ContributionItem,
     ExplainResponse,
@@ -273,12 +274,21 @@ def get_error_summary(as_of: str | None = None) -> dict[str, Any]:
         target = files[-1]
 
     df = pd.read_parquet(target)
+    if {"y", "q10", "q50", "q90"}.issubset(df.columns):
+        m = compute_metrics(df)
+        mean_wql = float(m["wql"])
+        mean_ae = float(m["mae"])
+        cov_80 = float(m["coverage_80"])
+    else:
+        mean_wql = float(df["wql"].mean())
+        mean_ae = float(df["ae"].mean())
+        cov_80 = float(df["covered_80"].mean())
     return {
         "as_of": target.stem,
         "n_rows": int(len(df)),
-        "mean_wql": float(df["wql"].mean()),
-        "mean_ae": float(df["ae"].mean()),
-        "coverage_80": float(df["covered_80"].mean()),
+        "mean_wql": mean_wql,
+        "mean_ae": mean_ae,
+        "coverage_80": cov_80,
     }
 
 

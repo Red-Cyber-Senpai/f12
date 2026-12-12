@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import unquote
 
 from fastapi import APIRouter, HTTPException, Query
 
@@ -34,7 +35,7 @@ def series(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@router.get("/forecast/{series_id}", response_model=ForecastResponse)
+@router.get("/forecast/{series_id:path}", response_model=ForecastResponse)
 def forecast(
     series_id: str,
     run_id: str = Query(default="latest"),
@@ -42,7 +43,7 @@ def forecast(
 ) -> ForecastResponse:
     try:
         return storage_reader.get_forecast(
-            series_id=series_id,
+            series_id=unquote(series_id),
             run_id=run_id,
             history_days=history_days,
         )
@@ -58,13 +59,13 @@ def explain_global() -> GlobalExplainResponse:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@router.get("/explain/{series_id}", response_model=ExplainResponse)
+@router.get("/explain/{series_id:path}", response_model=ExplainResponse)
 def explain_local(
     series_id: str,
     date: str | None = Query(default=None),
 ) -> ExplainResponse:
     try:
-        return storage_reader.get_local_explain(series_id=series_id, target_date=date)
+        return storage_reader.get_local_explain(series_id=unquote(series_id), target_date=date)
     except (FileNotFoundError, KeyError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -106,12 +107,12 @@ def signals_status() -> dict[str, Any]:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@router.get("/signals/{series_id}")
+@router.get("/signals/{series_id:path}")
 def series_signals(
     series_id: str,
     days: int = Query(default=90, ge=1, le=3650),
 ) -> dict[str, Any]:
     try:
-        return storage_reader.get_series_signals(series_id=series_id, days=days)
+        return storage_reader.get_series_signals(series_id=unquote(series_id), days=days)
     except (FileNotFoundError, KeyError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
