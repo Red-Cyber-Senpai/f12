@@ -18,5 +18,7 @@
   ],
   "share_series_drifting": 0.17,
   "trigger": true,
-  "trigger_reason": "share_series_drifting>0.10"
+  "trigger_reason": "share_series_drifting>0.10",
+  "shock_class": "persistent",
+  "persistence_windows": 2
 }

@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "run_id": "20170718T0000-ens",
+  "started_at": "2017-07-18T00:00:00Z",
+  "finished_at": "2017-07-18T00:05:00Z",
+  "ok": true,
+  "stages": [
+    {
+      "name": "panel_build",
+      "status": "ok",
+      "returncode": 0,
+      "duration_s": 12.0,
+      "retries": 0
+    },
+    {
+      "name": "batch_forecast",
+      "status": "ok",
+      "returncode": 0,
+      "duration_s": 45.0,
+      "retries": 0
+    }
+  ]
+}

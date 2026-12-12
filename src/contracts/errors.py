@@ -1,4 +1,4 @@
-"""C5 (Errors frame) contract: schema and validator."""
+"""C5 (Errors frame) contract: schema v2 and backward-compatible validator."""
 
 from __future__ import annotations
 
@@ -7,14 +7,17 @@ import pandas as pd
 from src.contracts import ContractError
 from src.contracts.forecasting import FORECAST_COLUMNS, validate_forecast_frame
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
+# Note: `wql` is kept for v1 backward compatibility (deprecated in favor of abs_y/pinball_mean).
 ERROR_EXTRA_COLUMNS: tuple[str, ...] = ("y", "wql", "ae", "covered_80")
+ERROR_V2_COLUMNS: tuple[str, ...] = ("abs_y", "pinball_mean", "smape_term")
 ERROR_COLUMNS: tuple[str, ...] = FORECAST_COLUMNS + ERROR_EXTRA_COLUMNS
+ERROR_COLUMNS_V2: tuple[str, ...] = ERROR_COLUMNS + ERROR_V2_COLUMNS
 
 
 def validate_errors_frame(df: pd.DataFrame) -> None:
-    """Validate a C5 errors DataFrame, raising ContractError on any violation."""
+    """Validate a C5 errors DataFrame (v1 or v2), raising ContractError on any violation."""
     validate_forecast_frame(df)
 
     missing = [col for col in ERROR_EXTRA_COLUMNS if col not in df.columns]
@@ -38,3 +41,13 @@ def validate_errors_frame(df: pd.DataFrame) -> None:
         raise ContractError(
             f"Column 'covered_80' must be bool dtype, got {df['covered_80'].dtype}."
         )
+
+    # Validate optional v2 columns when present
+    for col in ERROR_V2_COLUMNS:
+        if col in df.columns:
+            if not pd.api.types.is_numeric_dtype(df[col].dtype):
+                raise ContractError(f"Column '{col}' must be numeric, got {df[col].dtype}.")
+            if df[col].isna().any():
+                raise ContractError(f"Column '{col}' must not contain nulls.")
+            if (df[col] < 0).any():
+                raise ContractError(f"Column '{col}' must be >= 0.")
