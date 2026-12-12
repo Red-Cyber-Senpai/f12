@@ -65,3 +65,11 @@ export function getErrorSummary(asOf) {
   const qs = asOf ? `?as_of=${encodeURIComponent(asOf)}` : "";
   return request(`/api/v1/monitoring/errors${qs}`);
 }
+
+export function getSignals() {
+  return request("/api/v1/signals");
+}
+
+export function getSeriesSignals(seriesId, days = 90) {
+  return request(`/api/v1/signals/${encodeURIComponent(seriesId)}?days=${days}`);
+}

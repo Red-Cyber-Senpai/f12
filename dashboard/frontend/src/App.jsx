@@ -4,10 +4,12 @@ import ExplainabilityPage from "./pages/ExplainabilityPage";
 import ForecastExplorer from "./pages/ForecastExplorer";
 import ModelsPage from "./pages/ModelsPage";
 import MonitoringPage from "./pages/MonitoringPage";
+import SignalsPage from "./pages/SignalsPage";
 
 const TABS = [
   { id: "forecast", label: "Forecast Explorer" },
   { id: "explain", label: "Explainability" },
+  { id: "signals", label: "Signals" },
   { id: "models", label: "Model Registry" },
   { id: "monitoring", label: "Drift & Adaptation" },
 ];
@@ -93,6 +95,13 @@ export default function App() {
         )}
         {activeTab === "explain" && (
           <ExplainabilityPage
+            seriesList={seriesList}
+            selectedSeries={selectedSeries}
+            onSelectSeries={setSelectedSeries}
+          />
+        )}
+        {activeTab === "signals" && (
+          <SignalsPage
             seriesList={seriesList}
             selectedSeries={selectedSeries}
             onSelectSeries={setSelectedSeries}
