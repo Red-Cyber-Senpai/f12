@@ -78,6 +78,43 @@ def test_convert_legacy_registry() -> None:
     assert all(m.status == "retired" for m in reg.models)
 
 
+def test_convert_legacy_registry_dict_keyed_schema() -> None:
+    legacy = {
+        "active_model": "lgbm_quantile_adapted_20261209_205525",
+        "previous_model": "v2_candidate_lightgbm",
+        "models": {
+            "v1_incumbent_lightgbm": {
+                "path": "models/registry/v1_incumbent_lightgbm.pkl",
+                "status": "rollback_available",
+            },
+            "lgbm_quantile_adapted_20261209_205525": {
+                "path": "models/registry/lgbm_quantile_adapted_20261209_205525.pkl",
+                "family": "lightgbm_quantile",
+                "status": "active",
+                "wape": 16.4322,
+                "mae": 99.8928,
+                "pinball_loss": 32.0723,
+                "coverage_80": 0.7878,
+            },
+        },
+    }
+    reg = convert_legacy_dict(legacy)
+    validate_registry(reg)
+    assert reg.champion is None
+    assert len(reg.models) == 2
+    assert all(m.status == "retired" for m in reg.models)
+
+    by_ver = {m.version: m for m in reg.models}
+    v1 = by_ver["v1_incumbent_lightgbm"]
+    assert v1.artifact_uri == "f12://models/legacy/registry/v1_incumbent_lightgbm.pkl"
+
+    adapted = by_ver["lgbm_quantile_adapted_20261209_205525"]
+    assert adapted.model_type == "lightgbm_quantile"
+    assert adapted.artifact_uri == "f12://models/legacy/registry/lgbm_quantile_adapted_20261209_205525.pkl"
+    assert adapted.metrics["wape"] == pytest.approx(16.4322)
+    assert adapted.metrics["coverage_80"] == pytest.approx(0.7878)
+
+
 def test_registry_import_light_no_torch() -> None:
     proc = subprocess.run(
         [
