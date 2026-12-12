@@ -1,0 +1,100 @@
+"""Tests for FastAPI /api/v1 endpoints against offline B0.5 fixtures (B2.1, B2.2)."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+
+import pytest
+from fastapi.testclient import TestClient
+
+from src.api.main import app
+from src.contracts.api import (
+    ExplainResponse,
+    ForecastResponse,
+    GlobalExplainResponse,
+    HealthResponse,
+    SeriesItem,
+)
+
+
+@pytest.fixture
+def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    monkeypatch.delenv("F12_DATA_ROOT", raising=False)
+    monkeypatch.setenv("F12_OFFLINE", "1")
+    return TestClient(app)
+
+
+def test_health_and_series(client: TestClient) -> None:
+    r = client.get("/api/v1/health")
+    assert r.status_code == 200
+    health = HealthResponse.model_validate(r.json())
+    assert health.status == "ok"
+    assert health.storage_ok is True
+    assert health.champion is not None
+    assert health.latest_run_id is not None
+
+    r_series = client.get("/api/v1/series")
+    assert r_series.status_code == 200
+    items = [SeriesItem.model_validate(x) for x in r_series.json()]
+    assert len(items) == 6
+
+
+def test_forecast_and_404(client: TestClient) -> None:
+    r = client.get("/api/v1/forecast/1__GROCERY I?run_id=latest&history_days=30")
+    assert r.status_code == 200
+    resp = ForecastResponse.model_validate(r.json())
+    assert resp.series_id == "1__GROCERY I"
+    assert len(resp.history) == 30
+    assert len(resp.forecast) == 28
+
+    r_404 = client.get("/api/v1/forecast/999__UNKNOWN")
+    assert r_404.status_code == 404
+
+
+def test_explain_local_and_global(client: TestClient) -> None:
+    r_glob = client.get("/api/v1/explain/global")
+    assert r_glob.status_code == 200
+    glob = GlobalExplainResponse.model_validate(r_glob.json())
+    assert len(glob.by_source) >= 1
+
+    r_loc = client.get("/api/v1/explain/1__GROCERY I?date=2017-07-19")
+    assert r_loc.status_code == 200
+    loc = ExplainResponse.model_validate(r_loc.json())
+    assert loc.series_id == "1__GROCERY I"
+    assert len(loc.contributions) >= 1
+
+    r_404 = client.get("/api/v1/explain/999__UNKNOWN")
+    assert r_404.status_code == 404
+
+
+def test_models_adaptation_and_monitoring(client: TestClient) -> None:
+    r_mod = client.get("/api/v1/models")
+    assert r_mod.status_code == 200
+    assert "champion" in r_mod.json()
+
+    r_ev = client.get("/api/v1/adaptation/events?limit=10")
+    assert r_ev.status_code == 200
+    assert len(r_ev.json()) >= 1
+
+    r_drift = client.get("/api/v1/monitoring/drift")
+    assert r_drift.status_code == 200
+    assert "trigger" in r_drift.json()
+
+    r_err = client.get("/api/v1/monitoring/errors")
+    assert r_err.status_code == 200
+    assert r_err.json()["n_rows"] > 0
+
+
+def test_api_import_no_torch() -> None:
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; import src.api.main; assert 'torch' not in sys.modules",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0

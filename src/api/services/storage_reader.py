@@ -1,0 +1,282 @@
+"""Storage-backed read services for FastAPI /api/v1 (zero torch/ML imports)."""
+
+from __future__ import annotations
+
+import json
+import os
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+from src.common import storage
+from src.contracts.api import (
+    ContributionItem,
+    ExplainResponse,
+    ForecastPoint,
+    ForecastResponse,
+    GlobalExplainResponse,
+    HealthResponse,
+    HistoryPoint,
+    SeriesItem,
+    SourceContribution,
+)
+
+
+def _env_key() -> tuple[str, str]:
+    return (
+        os.environ.get("F12_OFFLINE", ""),
+        os.environ.get("F12_DATA_ROOT", ""),
+    )
+
+
+@lru_cache(maxsize=4)
+def _load_panel_cached(env_key: tuple[str, str]) -> pd.DataFrame:
+    del env_key
+    path = storage.resolve("f12://processed/panel/v1/panel.parquet")
+    df = pd.read_parquet(path)
+    df["date_str"] = pd.to_datetime(df["date"]).dt.strftime("%Y-%m-%d")
+    return df
+
+
+@lru_cache(maxsize=8)
+def _load_forecasts_cached(uri: str, env_key: tuple[str, str]) -> pd.DataFrame:
+    del env_key
+    df = pd.read_parquet(storage.resolve(uri))
+    df["date_str"] = pd.to_datetime(df["date"]).dt.strftime("%Y-%m-%d")
+    df["cutoff_str"] = pd.to_datetime(df["cutoff"]).dt.strftime("%Y-%m-%d")
+    return df
+
+
+@lru_cache(maxsize=8)
+def _load_local_explanations_cached(uri: str, env_key: tuple[str, str]) -> pd.DataFrame:
+    del env_key
+    df = pd.read_parquet(storage.resolve(uri))
+    df["date_str"] = pd.to_datetime(df["date"]).dt.strftime("%Y-%m-%d")
+    return df
+
+
+def get_health() -> HealthResponse:
+    storage_ok = False
+    champion: str | None = None
+    latest_run_id: str | None = None
+    try:
+        storage.data_root()
+        storage_ok = True
+    except RuntimeError:
+        storage_ok = False
+
+    if storage_ok:
+        if storage.exists("f12://registry/model_registry.json"):
+            reg = storage.read_json("f12://registry/model_registry.json")
+            champion = reg.get("champion")
+        if storage.exists("f12://predictions/LATEST.json"):
+            latest = storage.read_json("f12://predictions/LATEST.json")
+            latest_run_id = latest.get("run_id")
+
+    return HealthResponse(
+        status="ok" if storage_ok else "degraded",
+        storage_ok=storage_ok,
+        champion=champion,
+        latest_run_id=latest_run_id,
+    )
+
+
+def list_series(
+    store_nbr: int | None = None,
+    family: str | None = None,
+) -> list[SeriesItem]:
+    df = _load_panel_cached(_env_key())
+    meta = df[["series_id", "store_nbr", "family"]].drop_duplicates()
+    if store_nbr is not None:
+        meta = meta[meta["store_nbr"] == store_nbr]
+    if family is not None:
+        meta = meta[meta["family"] == family]
+    meta = meta.sort_values(["store_nbr", "family"])
+    return [
+        SeriesItem(
+            series_id=str(row["series_id"]),
+            store_nbr=int(row["store_nbr"]),
+            family=str(row["family"]),
+        )
+        for _, row in meta.iterrows()
+    ]
+
+
+def get_forecast(
+    series_id: str,
+    run_id: str = "latest",
+    history_days: int = 90,
+) -> ForecastResponse:
+    if run_id == "latest":
+        if not storage.exists("f12://predictions/LATEST.json"):
+            raise FileNotFoundError("LATEST.json not found in storage.")
+        latest = storage.read_json("f12://predictions/LATEST.json")
+        forecasts_uri = latest["forecasts_uri"]
+        model_version = latest["model_version"]
+        cutoff = latest["cutoff"]
+    else:
+        forecasts_uri = f"f12://predictions/{run_id}/forecasts.parquet"
+        if not storage.exists(forecasts_uri):
+            raise FileNotFoundError(f"Forecast run '{run_id}' not found.")
+        model_version = run_id
+        cutoff = ""
+
+    f_df = _load_forecasts_cached(forecasts_uri, _env_key())
+    sub_f = f_df[f_df["series_id"] == series_id].sort_values("horizon_step")
+    if sub_f.empty:
+        raise KeyError(f"Series '{series_id}' not found in forecast run '{run_id}'.")
+
+    if not cutoff:
+        cutoff = str(sub_f["cutoff_str"].iloc[0])
+    model_version = str(sub_f["model_version"].iloc[0])
+
+    panel_df = _load_panel_cached(_env_key())
+    sub_p = panel_df[
+        (panel_df["series_id"] == series_id) & (panel_df["date_str"] <= cutoff)
+    ].sort_values("date_str")
+    if history_days > 0:
+        sub_p = sub_p.tail(history_days)
+
+    history = [
+        HistoryPoint(date=str(r["date_str"]), sales=float(r["sales"]))
+        for _, r in sub_p.iterrows()
+    ]
+    forecast = [
+        ForecastPoint(
+            date=str(r["date_str"]),
+            horizon_step=int(r["horizon_step"]),
+            q10=float(r["q10"]),
+            q50=float(r["q50"]),
+            q90=float(r["q90"]),
+        )
+        for _, r in sub_f.iterrows()
+    ]
+    return ForecastResponse(
+        series_id=series_id,
+        model_version=model_version,
+        cutoff=cutoff,
+        history=history,
+        forecast=forecast,
+    )
+
+
+def get_global_explain() -> GlobalExplainResponse:
+    if not storage.exists("f12://predictions/LATEST.json"):
+        raise FileNotFoundError("LATEST.json not found.")
+    latest = storage.read_json("f12://predictions/LATEST.json")
+    exp_uri = latest.get("explanations_uri")
+    if not exp_uri:
+        raise FileNotFoundError("No explanations_uri in LATEST.json.")
+    global_uri = f"{exp_uri.rstrip('/')}/global.json"
+    if not storage.exists(global_uri):
+        raise FileNotFoundError(f"Global explanations not found at '{global_uri}'.")
+    return GlobalExplainResponse.model_validate(storage.read_json(global_uri))
+
+
+def get_local_explain(series_id: str, target_date: str | None = None) -> ExplainResponse:
+    if not storage.exists("f12://predictions/LATEST.json"):
+        raise FileNotFoundError("LATEST.json not found.")
+    latest = storage.read_json("f12://predictions/LATEST.json")
+    exp_uri = latest.get("explanations_uri")
+    if not exp_uri:
+        raise FileNotFoundError("No explanations_uri in LATEST.json.")
+    local_uri = f"{exp_uri.rstrip('/')}/local.parquet"
+    if not storage.exists(local_uri):
+        raise FileNotFoundError(f"Local explanations not found at '{local_uri}'.")
+
+    df = _load_local_explanations_cached(local_uri, _env_key())
+    sub = df[df["series_id"] == series_id]
+    if sub.empty:
+        raise KeyError(f"Series '{series_id}' not found in local explanations.")
+
+    if target_date is None:
+        target_date = str(sub["date_str"].min())
+    sub = sub[sub["date_str"] == target_date]
+    if sub.empty:
+        raise KeyError(f"No explanations for '{series_id}' on '{target_date}'.")
+
+    base_value = float(sub["base_value"].iloc[0])
+    total_contrib = float(sub["contribution"].sum())
+    model_version = str(sub["model_version"].iloc[0])
+
+    contributions = [
+        ContributionItem(
+            feature=str(r["feature"]),
+            feature_value=None if pd.isna(r["feature_value"]) else float(r["feature_value"]),
+            contribution=float(r["contribution"]),
+            signal_source=str(r["signal_source"]),
+            component=str(r["component"]),
+        )
+        for _, r in sub.iterrows()
+    ]
+    by_source = [
+        SourceContribution(signal_source=str(src), contribution=float(val))
+        for src, val in sub.groupby("signal_source")["contribution"].sum().items()
+    ]
+    return ExplainResponse(
+        series_id=series_id,
+        date=target_date,
+        model_version=model_version,
+        base_value=base_value,
+        prediction=base_value + total_contrib,
+        contributions=contributions,
+        by_source=by_source,
+    )
+
+
+def get_models() -> dict[str, Any]:
+    uri = "f12://registry/model_registry.json"
+    if not storage.exists(uri):
+        raise FileNotFoundError("Model registry not found.")
+    return storage.read_json(uri)
+
+
+def get_adaptation_events(limit: int = 50) -> list[dict[str, Any]]:
+    uri = "f12://registry/decisions.jsonl"
+    if not storage.exists(uri):
+        return []
+    path = storage.resolve(uri)
+    lines = [ln for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    events = [json.loads(ln) for ln in lines]
+    return list(reversed(events[-limit:]))
+
+
+def get_drift_report(as_of: str | None = None) -> dict[str, Any]:
+    root = storage.data_root() / "monitoring" / "drift"
+    if not root.exists():
+        raise FileNotFoundError("No drift reports directory found.")
+    if as_of:
+        uri = f"f12://monitoring/drift/{as_of}.json"
+        if not storage.exists(uri):
+            raise FileNotFoundError(f"Drift report for '{as_of}' not found.")
+        return storage.read_json(uri)
+    files = sorted(root.glob("*.json"))
+    if not files:
+        raise FileNotFoundError("No drift reports found.")
+    return json.loads(files[-1].read_text(encoding="utf-8"))
+
+
+def get_error_summary(as_of: str | None = None) -> dict[str, Any]:
+    root = storage.data_root() / "monitoring" / "errors"
+    if not root.exists():
+        raise FileNotFoundError("No monitoring errors directory found.")
+    if as_of:
+        target = root / f"{as_of}.parquet"
+        if not target.exists():
+            raise FileNotFoundError(f"Errors frame for '{as_of}' not found.")
+    else:
+        files = sorted(root.glob("*.parquet"))
+        if not files:
+            raise FileNotFoundError("No errors parquet files found.")
+        target = files[-1]
+
+    df = pd.read_parquet(target)
+    return {
+        "as_of": target.stem,
+        "n_rows": int(len(df)),
+        "mean_wql": float(df["wql"].mean()),
+        "mean_ae": float(df["ae"].mean()),
+        "coverage_80": float(df["covered_80"].mean()),
+    }
