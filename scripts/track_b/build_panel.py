@@ -28,6 +28,11 @@ def main() -> None:
         default=2_000_000,
         help="CSV chunk size for streaming train.csv (default: 2000000).",
     )
+    parser.add_argument(
+        "--no-signals",
+        action="store_true",
+        help="Skip joining external weather/trends signals even if present.",
+    )
     args = parser.parse_args()
 
     raw_dir = args.raw_dir or storage.resolve("f12://raw/favorita", cache=False)
@@ -35,6 +40,7 @@ def main() -> None:
         raw_dir,
         chunksize=args.chunksize,
         panel_version=args.panel_version,
+        with_signals=not args.no_signals,
     )
     panel_uri, meta_uri = publish_panel(panel, meta, panel_version=args.panel_version)
     print(f"Published {panel_uri} ({len(panel):,} rows) and {meta_uri}")
