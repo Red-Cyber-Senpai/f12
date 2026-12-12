@@ -206,15 +206,25 @@ def get_local_explain(series_id: str, target_date: str | None = None) -> Explain
     if sub.empty:
         raise KeyError(f"Series '{series_id}' not found in local explanations.")
 
+    if "kind" in sub.columns:
+        add_all = sub[sub["kind"] == "additive"]
+        sal_all = sub[sub["kind"] == "saliency"].copy()
+    else:
+        add_all = sub
+        sal_all = sub.iloc[0:0]
+
+    if add_all.empty:
+        raise KeyError(f"No additive explanations for '{series_id}'.")
+
     if target_date is None:
-        target_date = str(sub["date_str"].min())
-    sub = sub[sub["date_str"] == target_date]
-    if sub.empty:
+        target_date = str(add_all["date_str"].min())
+    add_sub = add_all[add_all["date_str"] == target_date]
+    if add_sub.empty:
         raise KeyError(f"No explanations for '{series_id}' on '{target_date}'.")
 
-    base_value = float(sub["base_value"].iloc[0])
-    total_contrib = float(sub["contribution"].sum())
-    model_version = str(sub["model_version"].iloc[0])
+    base_value = float(add_sub["base_value"].iloc[0])
+    total_contrib = float(add_sub["contribution"].sum())
+    model_version = str(add_sub["model_version"].iloc[0])
 
     contributions = [
         ContributionItem(
@@ -224,12 +234,21 @@ def get_local_explain(series_id: str, target_date: str | None = None) -> Explain
             signal_source=str(r["signal_source"]),
             component=str(r["component"]),
         )
-        for _, r in sub.iterrows()
+        for _, r in add_sub.iterrows()
     ]
     by_source = [
         SourceContribution(signal_source=str(src), contribution=float(val))
-        for src, val in sub.groupby("signal_source")["contribution"].sum().items()
+        for src, val in add_sub.groupby("signal_source")["contribution"].sum().items()
     ]
+
+    saliency: list[dict[str, Any]] = []
+    if not sal_all.empty:
+        sal_all = sal_all.sort_values("feature", ascending=False)  # context_week_-8 .. -1
+        saliency = [
+            {"feature": str(r["feature"]), "contribution": float(r["contribution"])}
+            for _, r in sal_all.iterrows()
+        ]
+
     return ExplainResponse(
         series_id=series_id,
         date=target_date,
@@ -238,6 +257,7 @@ def get_local_explain(series_id: str, target_date: str | None = None) -> Explain
         prediction=base_value + total_contrib,
         contributions=contributions,
         by_source=by_source,
+        saliency=saliency,
     )
 
 
