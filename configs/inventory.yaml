@@ -1,0 +1,6 @@
+service_level: 0.95
+lead_time_days: 7
+review_period_days: 7
+rho: 0.3
+default_days_of_cover: 10.0
+watch_buffer_ratio: 1.15
