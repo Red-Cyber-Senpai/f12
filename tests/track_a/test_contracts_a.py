@@ -217,3 +217,145 @@ def test_c7_local_and_global_explanations_valid_and_invalid() -> None:
     )
     with pytest.raises(ExplainContractError, match="Invalid signal_source"):
         validate_global_explanations(bad_global)
+
+
+def test_v2_d2_drift_and_adaptation_fields() -> None:
+    drift_v2 = DriftReport.from_dict(
+        {
+            "schema_version": 2,
+            "as_of": "2016-04-24",
+            "model_version": "ens-v2",
+            "share_series_drifting": 0.22,
+            "trigger": True,
+            "trigger_reason": "share_series_drifting>0.10",
+            "shock_class": "macro_shock",
+            "persistence_windows": 2,
+        }
+    )
+    validate_drift_report(drift_v2)
+    assert drift_v2.shock_class == "macro_shock"
+    assert drift_v2.persistence_windows == 2
+    assert drift_v2.to_dict()["shock_class"] == "macro_shock"
+
+    # v1 backwards compatibility defaults
+    drift_v1 = DriftReport.from_dict(
+        {
+            "schema_version": 1,
+            "as_of": "2016-04-24",
+            "model_version": "ens-v1",
+            "share_series_drifting": 0.0,
+            "trigger": False,
+            "trigger_reason": "none",
+        }
+    )
+    assert drift_v1.shock_class == "none"
+    assert drift_v1.persistence_windows == 0
+
+    dec_v2 = AdaptationDecision.from_dict(
+        {
+            "schema_version": 2,
+            "decision_id": "dec-v2",
+            "as_of": "2016-04-24",
+            "trigger": "drift",
+            "strategy": "lgbm_refit",
+            "incumbent_version": "ens-v1",
+            "candidate_version": "ens-v2",
+            "incumbent_metrics": {"wql": 0.29},
+            "candidate_metrics": {"wql": 0.24},
+            "gate": {"min_wql_gain": 0.02},
+            "promoted": True,
+            "reason": "improved",
+            "dry_run": False,
+            "duration_s": 12.0,
+            "tier": "tier_2",
+            "action": "promote",
+            "rollback_of": None,
+            "post_promotion_check": {"passed": True, "wql_delta": -0.05},
+        }
+    )
+    validate_adaptation_decision(dec_v2)
+    d2_dict = dec_v2.to_dict()
+    assert d2_dict["tier"] == "tier_2"
+    assert d2_dict["action"] == "promote"
+    assert d2_dict["post_promotion_check"]["passed"] is True
+
+
+def test_v2_d3_explain_kind_and_global_fields() -> None:
+    forecasts = _valid_forecast_df().iloc[:1].copy()  # 1 row: q50 = 100.0
+    local_v2 = pd.DataFrame(
+        {
+            "series_id": ["44__GROCERY I", "44__GROCERY I", "44__GROCERY I"],
+            "cutoff": [date(2017, 7, 18)] * 3,
+            "date": [date(2017, 7, 19)] * 3,
+            "horizon_step": [1, 1, 1],
+            "model_version": ["ens-v2"] * 3,
+            "component": ["lgbm", "lgbm", "foundation_model"],
+            "feature": ["lag_7", "onpromotion", "context_week_-1"],
+            "feature_value": [90.0, 1.0, 95.0],
+            "contribution": [15.0, 5.0, 999.0],  # saliency row must be ignored by additivity
+            "signal_source": ["lag_history", "promotion", "lag_history"],
+            "base_value": [80.0, 80.0, 80.0],
+            "kind": ["additive", "additive", "saliency"],
+        }
+    )
+    validate_local_explanations(local_v2, forecasts=forecasts)
+
+    g_v2 = GlobalExplanation.from_dict(
+        {
+            "schema_version": 2,
+            "model_version": "ens-v2",
+            "method": "tree_shap+fm_decomposition",
+            "by_feature": [
+                {"feature": "lag_7", "signal_source": "lag_history", "mean_abs_contribution": 15.0}
+            ],
+            "by_source": [{"signal_source": "lag_history", "share": 1.0}],
+            "attribution_space": "unit",
+            "saliency_by_context_week": {"context_week_-1": 12.5},
+        }
+    )
+    validate_global_explanations(g_v2)
+    assert g_v2.to_dict()["attribution_space"] == "unit"
+    assert g_v2.to_dict()["saliency_by_context_week"] == {"context_week_-1": 12.5}
+
+
+def test_v2_d4_d5_d6_contracts() -> None:
+    from src.contracts.panel import BACKTEST_CUTOFFS_EXT
+    from src.contracts.pipeline import PipelineManifest, PipelineStage, validate_pipeline_manifest
+
+    # D4
+    assert len(BACKTEST_CUTOFFS_EXT) == 12
+    assert BACKTEST_CUTOFFS_EXT[-1] == date(2017, 6, 20)
+
+    # D5
+    reg = Registry.from_dict(
+        {
+            "schema_version": 1,
+            "champion": "ens-v2",
+            "models": [
+                {
+                    "version": "ens-v2",
+                    "model_type": "ensemble",
+                    "artifact_uri": "f12://models/ensemble/ens-v2/",
+                    "panel_version": "v1",
+                    "train_end": "2017-06-20",
+                    "status": "champion",
+                    "created_at": "2026-12-20T00:00:00Z",
+                    "config_hash": "abc123def456",
+                    "metrics": {"wql": 0.21, "wape": 0.14, "smape": 0.16, "coverage_80": 0.80},
+                }
+            ],
+        }
+    )
+    validate_registry(reg)
+    assert reg.to_dict()["models"][0]["config_hash"] == "abc123def456"
+
+    # D6
+    manifest = PipelineManifest(
+        run_id="pipe-01",
+        started_at="2026-12-20T00:00:00Z",
+        finished_at="2026-12-20T00:01:00Z",
+        ok=True,
+        stages=[PipelineStage(name="forecast", status="ok", duration_s=1.2, returncode=0)],
+    )
+    validate_pipeline_manifest(manifest)
+    validate_pipeline_manifest(manifest.to_dict())

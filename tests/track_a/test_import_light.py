@@ -82,3 +82,25 @@ def test_base_forecaster_save_load_roundtrip(tmp_path: Path) -> None:
 def test_build_forecaster_unknown_name_raises() -> None:
     with pytest.raises(ValueError, match="Unknown forecaster"):
         build_forecaster("nonexistent_model")
+
+
+@pytest.mark.parametrize(
+    "module_name",
+    ["src.forecasting", "src.adaptation", "src.registry", "src.explainability"],
+)
+def test_track_a_packages_import_light_no_heavy_ml(module_name: str) -> None:
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                f"import sys, {module_name}; "
+                "heavy = {'torch', 'timesfm', 'chronos'} & set(sys.modules); "
+                "assert not heavy, f'Unexpected heavy imports: {heavy}'"
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"stderr: {proc.stderr}"
