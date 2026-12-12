@@ -1,54 +1,21 @@
 services:
-  db:
-    image: postgres:16-alpine
-    restart: unless-stopped
-    environment:
-      POSTGRES_DB: ${POSTGRES_DB:-f12_retail}
-      POSTGRES_USER: ${POSTGRES_USER:-f12}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-f12_secret}
-    volumes:
-      # Local Docker named volume keeps Postgres WAL/data off the Tailscale SMB mount
-      - f12_pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-f12} -d ${POSTGRES_DB:-f12_retail}"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
   api:
     build:
       context: .
       dockerfile: Dockerfile
-    restart: unless-stopped
-    depends_on:
-      db:
-        condition: service_healthy
-    environment:
-      F12_PROJECT_ROOT: /app
-      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-f12}:${POSTGRES_PASSWORD:-f12_secret}@db:5432/${POSTGRES_DB:-f12_retail}
-      F12_API_KEY: ${F12_API_KEY:-}
-      F12_REQUIRE_API_KEY: ${F12_REQUIRE_API_KEY:-false}
-      F12_RATE_LIMIT_RPM: ${F12_RATE_LIMIT_RPM:-240}
-      F12_CORS_ORIGINS: http://localhost:3000,http://localhost:5173
     ports:
       - "8000:8000"
+    environment:
+      - F12_OFFLINE=${F12_OFFLINE:-1}
+      - F12_DATA_ROOT=/data
     volumes:
-      - ./data:/app/data
-      - ./models:/app/models
-      - ./monitoring:/app/monitoring
-      - ./experiments:/app/experiments
-      - f12_hf_cache:/home/appuser/.cache/huggingface
+      - ${F12_DATA_ROOT:-./tests/fixtures}:/data:ro
 
   frontend:
     build:
       context: ./dashboard/frontend
       dockerfile: Dockerfile
-    restart: unless-stopped
+    ports:
+      - "5173:80"
     depends_on:
       - api
-    ports:
-      - "3000:80"
-
-volumes:
-  f12_pgdata:
-  f12_hf_cache:
