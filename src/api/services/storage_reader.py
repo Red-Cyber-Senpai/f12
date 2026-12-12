@@ -11,6 +11,7 @@ from typing import Any
 import pandas as pd
 
 from src.common import storage
+from src.contracts.pipeline import validate_pipeline_manifest
 from src.evaluation.metrics import compute_metrics
 from src.contracts.api import (
     ContributionItem,
@@ -68,6 +69,7 @@ def get_health() -> HealthResponse:
     except RuntimeError:
         storage_ok = False
 
+    pipeline_info: dict[str, Any] | None = None
     if storage_ok:
         if storage.exists("f12://registry/model_registry.json"):
             reg = storage.read_json("f12://registry/model_registry.json")
@@ -75,12 +77,24 @@ def get_health() -> HealthResponse:
         if storage.exists("f12://predictions/LATEST.json"):
             latest = storage.read_json("f12://predictions/LATEST.json")
             latest_run_id = latest.get("run_id")
+        if storage.exists("f12://monitoring/pipeline/last_run.json"):
+            try:
+                manifest = storage.read_json("f12://monitoring/pipeline/last_run.json")
+                validate_pipeline_manifest(manifest)
+                pipeline_info = {
+                    "ok": bool(manifest["ok"]),
+                    "run_id": str(manifest["run_id"]),
+                    "finished_at": str(manifest["finished_at"]),
+                }
+            except Exception:  # noqa: BLE001
+                pipeline_info = None
 
     return HealthResponse(
         status="ok" if storage_ok else "degraded",
         storage_ok=storage_ok,
         champion=champion,
         latest_run_id=latest_run_id,
+        pipeline=pipeline_info,
     )
 
 
@@ -279,16 +293,57 @@ def get_error_summary(as_of: str | None = None) -> dict[str, Any]:
         mean_wql = float(m["wql"])
         mean_ae = float(m["mae"])
         cov_80 = float(m["coverage_80"])
+        wape_val: float | None = float(m["wape"])
+        smape_val: float | None = float(m["smape"])
     else:
         mean_wql = float(df["wql"].mean())
         mean_ae = float(df["ae"].mean())
         cov_80 = float(df["covered_80"].mean())
+        wape_val = None
+        smape_val = None
     return {
         "as_of": target.stem,
         "n_rows": int(len(df)),
         "mean_wql": mean_wql,
         "mean_ae": mean_ae,
         "coverage_80": cov_80,
+        "wape": wape_val,
+        "smape": smape_val,
+    }
+
+
+def get_series_error(series_id: str, as_of: str | None = None) -> dict[str, Any]:
+    root = storage.data_root() / "monitoring" / "errors"
+    if not root.exists():
+        raise FileNotFoundError("No monitoring errors directory found.")
+    if as_of:
+        target = root / f"{as_of}.parquet"
+        if not target.exists():
+            raise FileNotFoundError(f"Errors frame for '{as_of}' not found.")
+    else:
+        files = sorted(root.glob("*.parquet"))
+        if not files:
+            raise FileNotFoundError("No errors parquet files found.")
+        target = files[-1]
+
+    df = pd.read_parquet(target)
+    sub = df[df["series_id"] == series_id]
+    if sub.empty:
+        raise KeyError(f"Series '{series_id}' not found in errors frame '{target.stem}'.")
+
+    m = compute_metrics(sub)
+    mean_actual = float(sub["y"].mean())
+    volume_class = "low" if mean_actual < 20.0 else ("medium" if mean_actual < 100.0 else "high")
+    return {
+        "series_id": series_id,
+        "as_of": target.stem,
+        "wql": float(m["wql"]),
+        "mae": float(m["mae"]),
+        "wape": float(m["wape"]),
+        "smape": float(m["smape"]),
+        "coverage_80": float(m["coverage_80"]),
+        "mean_actual": mean_actual,
+        "volume_class": volume_class,
     }
 
 
