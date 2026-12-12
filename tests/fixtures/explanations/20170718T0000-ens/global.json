@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "model_version": "ens-2017.07.18-01",
+  "method": "tree_shap+fm_decomposition",
+  "by_feature": [
+    {
+      "feature": "lag_7",
+      "signal_source": "lag_history",
+      "mean_abs_contribution": 12.4
+    },
+    {
+      "feature": "onpromotion",
+      "signal_source": "promotion",
+      "mean_abs_contribution": 8.1
+    }
+  ],
+  "by_source": [
+    {
+      "signal_source": "lag_history",
+      "share": 0.6
+    },
+    {
+      "signal_source": "promotion",
+      "share": 0.4
+    }
+  ]
+}

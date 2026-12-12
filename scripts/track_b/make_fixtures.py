@@ -1,0 +1,361 @@
+"""Generate deterministic offline synthetic fixtures under tests/fixtures/ (B0.5)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import date, timedelta
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from src.contracts import HORIZON
+from src.contracts.panel import SCHEMA_VERSION
+from src.contracts.adaptation import (
+    AdaptationDecision,
+    CovariateDriftEvent,
+    DriftReport,
+    SeriesDriftEvent,
+    validate_adaptation_decision,
+    validate_drift_report,
+)
+from src.contracts.errors import validate_errors_frame
+from src.contracts.explain import (
+    validate_global_explanations,
+    validate_local_explanations,
+)
+from src.contracts.forecasting import (
+    LatestPointer,
+    validate_forecast_frame,
+    validate_latest_pointer,
+)
+from src.contracts.panel import HOLDOUT_CUTOFF, validate_panel
+from src.contracts.registry import ModelRecord, Registry, validate_registry
+
+FIXTURES_ROOT = Path(__file__).resolve().parents[2] / "tests" / "fixtures"
+RUN_ID = "20170718T0000-ens"
+MODEL_NAME = "ensemble"
+MODEL_VERSION = "ens-2017.07.18-01"
+
+
+def _build_panel(rng: np.random.Generator) -> pd.DataFrame:
+    dates = pd.date_range("2015-01-01", "2017-08-15", freq="D")
+    n_days = len(dates)
+    stores = [(1, "A", "Quito", "Pichincha", 1), (2, "B", "Guayaquil", "Guayas", 2)]
+    families = ["GROCERY I", "BEVERAGES", "CLEANING"]
+    shift_date = pd.Timestamp("2016-04-16")
+
+    rows: list[dict[str, object]] = []
+    for store_nbr, store_type, city, state, cluster in stores:
+        for fam_idx, family in enumerate(families):
+            series_id = f"{store_nbr}__{family}"
+            base = 45.0 + 15.0 * store_nbr + 10.0 * fam_idx
+            for d_idx, ts in enumerate(dates):
+                dow = ts.dayofweek
+                weekly = 12.0 if dow in (4, 5, 6) else 0.0
+                promo = int(rng.random() < 0.15)
+                shift = 1.4 if ts >= shift_date else 1.0
+                is_closed = int(ts.month == 12 and ts.day == 25)
+                sales = (
+                    0.0
+                    if is_closed
+                    else max(
+                        0.0,
+                        (base + weekly + 18.0 * promo) * shift + rng.normal(0.0, 2.5),
+                    )
+                )
+                rows.append(
+                    {
+                        "series_id": series_id,
+                        "date": ts.date(),
+                        "store_nbr": np.int16(store_nbr),
+                        "family": family,
+                        "store_type": store_type,
+                        "city": city,
+                        "state": state,
+                        "cluster": np.int16(cluster),
+                        "sales": np.float32(round(sales, 2)),
+                        "onpromotion": np.int32(promo),
+                        "is_holiday_national": np.int8(is_closed),
+                        "is_holiday_regional": np.int8(0),
+                        "is_holiday_local": np.int8(0),
+                        "is_workday": np.int8(0 if dow >= 5 or is_closed else 1),
+                        "is_payday": np.int8(1 if ts.day == 15 or ts.is_month_end else 0),
+                        "event_flag": np.int8(1 if ts == shift_date else 0),
+                        "oil_price": np.float32(50.0 + 5.0 * np.sin(d_idx / 30.0)),
+                        "transactions": np.float32(1000.0 + 100.0 * store_nbr + weekly * 5.0),
+                        "temp_max_c": np.float32(21.0 + 2.0 * np.cos(d_idx / 60.0)),
+                        "precip_mm": np.float32(max(0.0, rng.normal(1.0, 1.5))),
+                        "search_index": np.float32(50.0 + 10.0 * promo),
+                        "is_closed": np.int8(is_closed),
+                    }
+                )
+    df = pd.DataFrame(rows)
+    int16_cols = ["store_nbr", "cluster"]
+    int32_cols = ["onpromotion"]
+    int8_cols = [
+        "is_holiday_national",
+        "is_holiday_regional",
+        "is_holiday_local",
+        "is_workday",
+        "is_payday",
+        "event_flag",
+        "is_closed",
+    ]
+    float32_cols = [
+        "sales",
+        "oil_price",
+        "transactions",
+        "temp_max_c",
+        "precip_mm",
+        "search_index",
+    ]
+    for c in int16_cols:
+        df[c] = df[c].astype("int16")
+    for c in int32_cols:
+        df[c] = df[c].astype("int32")
+    for c in int8_cols:
+        df[c] = df[c].astype("int8")
+    for c in float32_cols:
+        df[c] = df[c].astype("float32")
+    return df
+
+
+def main() -> None:
+    rng = np.random.default_rng(42)
+
+    # 1. C1 Panel
+    panel_dir = FIXTURES_ROOT / "processed" / "panel" / "v1"
+    panel_dir.mkdir(parents=True, exist_ok=True)
+    panel = _build_panel(rng)
+    panel_path = panel_dir / "panel.parquet"
+    panel.to_parquet(panel_path, index=False)
+    sha = hashlib.sha256(panel_path.read_bytes()).hexdigest()
+    panel_meta = {
+        "schema_version": SCHEMA_VERSION,
+        "panel_version": "v1",
+        "created_at": "2017-08-16T00:00:00Z",
+        "date_min": "2015-01-01",
+        "date_max": "2017-08-15",
+        "n_series": int(panel["series_id"].nunique()),
+        "columns": {
+            "sales": {"dtype": "float32", "kind": "target", "source": "favorita"},
+            "oil_price": {"dtype": "float32", "kind": "past_observed", "source": "macro_oil"},
+        },
+        "signals": {
+            "weather": {"coverage_pct": 100.0, "last_date": "2017-08-15", "lag_days": 0}
+        },
+        "sha256": sha,
+    }
+    (panel_dir / "panel_meta.json").write_text(json.dumps(panel_meta, indent=2), encoding="utf-8")
+    validate_panel(panel, meta=panel_meta)
+
+    # 2. C4 Registry
+    reg_dir = FIXTURES_ROOT / "registry"
+    reg_dir.mkdir(parents=True, exist_ok=True)
+    registry = Registry(
+        schema_version=SCHEMA_VERSION,
+        champion=MODEL_VERSION,
+        models=[
+            ModelRecord(
+                version=MODEL_VERSION,
+                model_type="ensemble",
+                components=["lgbm_quantile-2017.07.18-01"],
+                artifact_uri=f"f12://models/ensemble/{MODEL_VERSION}/",
+                panel_version="v1",
+                train_end="2017-06-20",
+                parent_version=None,
+                status="champion",
+                metrics={"wql": 0.11, "mase": 0.72, "coverage_80": 0.82},
+                created_at="2017-07-18T00:00:00Z",
+                notes="offline fixture champion",
+            ),
+            ModelRecord(
+                version="lgbm_quantile-2017.07.18-01",
+                model_type="lgbm_quantile",
+                components=[],
+                artifact_uri="f12://models/lgbm_quantile/lgbm_quantile-2017.07.18-01/",
+                panel_version="v1",
+                train_end="2017-06-20",
+                parent_version=None,
+                status="challenger",
+                metrics={"wql": 0.13, "mase": 0.79, "coverage_80": 0.80},
+                created_at="2017-07-18T00:00:00Z",
+                notes="offline fixture challenger",
+            ),
+        ],
+    )
+    validate_registry(registry)
+    (reg_dir / "model_registry.json").write_text(
+        json.dumps(registry.to_dict(), indent=2), encoding="utf-8"
+    )
+
+    # 3. C3 Forecasts & LATEST.json
+    pred_dir = FIXTURES_ROOT / "predictions" / RUN_ID
+    pred_dir.mkdir(parents=True, exist_ok=True)
+    series_ids = sorted(panel["series_id"].unique())
+    f_rows: list[dict[str, object]] = []
+    for sid in series_ids:
+        sub = panel[(panel["series_id"] == sid) & (panel["date"] > HOLDOUT_CUTOFF)].sort_values("date")
+        for step_idx, (_, row) in enumerate(sub.iterrows(), start=1):
+            q50 = float(max(1.0, row["sales"] * 0.98))
+            q10 = float(max(0.0, q50 * 0.85))
+            q90 = float(q50 * 1.15)
+            f_rows.append(
+                {
+                    "series_id": sid,
+                    "cutoff": HOLDOUT_CUTOFF,
+                    "date": row["date"],
+                    "horizon_step": np.int16(step_idx),
+                    "model_name": MODEL_NAME,
+                    "model_version": MODEL_VERSION,
+                    "q10": np.float32(q10),
+                    "q50": np.float32(q50),
+                    "q90": np.float32(q90),
+                    "mean": np.float32(q50),
+                    "y": np.float32(row["sales"]),
+                }
+            )
+    f_full = pd.DataFrame(f_rows)
+    forecasts = f_full.drop(columns=["y"]).copy()
+    validate_forecast_frame(forecasts)
+    forecasts.to_parquet(pred_dir / "forecasts.parquet", index=False)
+
+    latest = LatestPointer(
+        schema_version=SCHEMA_VERSION,
+        run_id=RUN_ID,
+        model_version=MODEL_VERSION,
+        cutoff=HOLDOUT_CUTOFF.isoformat(),
+        horizon=HORIZON,
+        created_at="2017-07-18T01:00:00Z",
+        forecasts_uri=f"f12://predictions/{RUN_ID}/forecasts.parquet",
+        explanations_uri=f"f12://explanations/{RUN_ID}/",
+    )
+    validate_latest_pointer(latest)
+    (FIXTURES_ROOT / "predictions" / "LATEST.json").write_text(
+        json.dumps(latest.to_dict(), indent=2), encoding="utf-8"
+    )
+
+    # 4. C5 Errors
+    err_dir = FIXTURES_ROOT / "monitoring" / "errors"
+    err_dir.mkdir(parents=True, exist_ok=True)
+    errors = f_full.copy()
+    errors["ae"] = np.abs(errors["y"] - errors["q50"]).astype("float32")
+    errors["wql"] = (errors["ae"] / np.maximum(errors["y"], 1.0) * 0.1).astype("float32")
+    errors["covered_80"] = (errors["y"] >= errors["q10"]) & (errors["y"] <= errors["q90"])
+    validate_errors_frame(errors)
+    errors.to_parquet(err_dir / f"{HOLDOUT_CUTOFF.isoformat()}.parquet", index=False)
+
+    # 5. C6 Drift report & AdaptationDecision
+    drift_dir = FIXTURES_ROOT / "monitoring" / "drift"
+    drift_dir.mkdir(parents=True, exist_ok=True)
+    drift_report = DriftReport(
+        schema_version=SCHEMA_VERSION,
+        as_of="2016-04-24",
+        model_version=MODEL_VERSION,
+        series_drift=[
+            SeriesDriftEvent(
+                series_id="1__GROCERY I",
+                detector="adwin_wql",
+                detected_on="2016-04-19",
+                severity=0.42,
+            )
+        ],
+        covariate_drift=[CovariateDriftEvent(column="transactions", psi=0.31)],
+        share_series_drifting=0.17,
+        trigger=True,
+        trigger_reason="share_series_drifting>0.10",
+    )
+    validate_drift_report(drift_report)
+    (drift_dir / "2016-04-24.json").write_text(
+        json.dumps(drift_report.to_dict(), indent=2), encoding="utf-8"
+    )
+
+    decision = AdaptationDecision(
+        schema_version=SCHEMA_VERSION,
+        decision_id="dec-0001",
+        as_of="2016-04-24",
+        trigger="drift",
+        strategy="lgbm_refit",
+        incumbent_version=MODEL_VERSION,
+        candidate_version="lgbm_quantile-2016.04.24-01",
+        incumbent_metrics={"wql": 0.25, "coverage_80": 0.74},
+        candidate_metrics={"wql": 0.18, "coverage_80": 0.81},
+        gate={"min_wql_gain": 0.02, "coverage_band": [0.72, 0.88], "max_family_regression": 0.10},
+        promoted=True,
+        reason="wql improved with coverage in band",
+        dry_run=False,
+        duration_s=12.5,
+    )
+    validate_adaptation_decision(decision)
+    (reg_dir / "decisions.jsonl").write_text(
+        json.dumps(decision.to_dict()) + "\n", encoding="utf-8"
+    )
+
+    # 6. C7 Explanations
+    exp_dir = FIXTURES_ROOT / "explanations" / RUN_ID
+    exp_dir.mkdir(parents=True, exist_ok=True)
+    exp_rows: list[dict[str, object]] = []
+    for _, row in forecasts.iterrows():
+        q50 = float(row["q50"])
+        base_val = np.float32(q50 * 0.7)
+        rem = q50 - float(base_val)
+        c1 = np.float32(rem * 0.6)
+        c2 = np.float32(rem - float(c1))
+        exp_rows.append(
+            {
+                "series_id": row["series_id"],
+                "cutoff": row["cutoff"],
+                "date": row["date"],
+                "horizon_step": np.int16(row["horizon_step"]),
+                "model_version": MODEL_VERSION,
+                "component": "ensemble",
+                "feature": "lag_7",
+                "feature_value": np.float32(q50),
+                "contribution": c1,
+                "signal_source": "lag_history",
+                "base_value": base_val,
+            }
+        )
+        exp_rows.append(
+            {
+                "series_id": row["series_id"],
+                "cutoff": row["cutoff"],
+                "date": row["date"],
+                "horizon_step": np.int16(row["horizon_step"]),
+                "model_version": MODEL_VERSION,
+                "component": "ensemble",
+                "feature": "onpromotion",
+                "feature_value": np.float32(0.0),
+                "contribution": c2,
+                "signal_source": "promotion",
+                "base_value": base_val,
+            }
+        )
+    local_exp = pd.DataFrame(exp_rows)
+    validate_local_explanations(local_exp, forecasts=forecasts)
+    local_exp.to_parquet(exp_dir / "local.parquet", index=False)
+
+    global_exp = {
+        "schema_version": SCHEMA_VERSION,
+        "model_version": MODEL_VERSION,
+        "method": "tree_shap+fm_decomposition",
+        "by_feature": [
+            {"feature": "lag_7", "signal_source": "lag_history", "mean_abs_contribution": 12.4},
+            {"feature": "onpromotion", "signal_source": "promotion", "mean_abs_contribution": 8.1},
+        ],
+        "by_source": [
+            {"signal_source": "lag_history", "share": 0.6},
+            {"signal_source": "promotion", "share": 0.4},
+        ],
+    }
+    validate_global_explanations(global_exp)
+    (exp_dir / "global.json").write_text(json.dumps(global_exp, indent=2), encoding="utf-8")
+
+    total_bytes = sum(p.stat().st_size for p in FIXTURES_ROOT.rglob("*") if p.is_file())
+    print(f"Generated offline fixtures under {FIXTURES_ROOT} ({total_bytes / 1024:.1f} KB)")
+
+
+if __name__ == "__main__":
+    main()
