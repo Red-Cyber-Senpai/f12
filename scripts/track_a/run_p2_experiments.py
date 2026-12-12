@@ -210,29 +210,146 @@ def run_p2_experiments(
     return summary_df
 
 
+def _parse_cutoffs(cutoffs_arg: str | None) -> list[date] | None:
+    if cutoffs_arg is None:
+        return None
+    if cutoffs_arg.strip().lower() == "ext":
+        from src.contracts.panel import BACKTEST_CUTOFFS_EXT
+
+        return list(BACKTEST_CUTOFFS_EXT)
+    return [date.fromisoformat(c.strip()) for c in cutoffs_arg.split(",") if c.strip()]
+
+
+def run_p2_adapter_v2(
+    panel_version: str = "v1",
+    cache_dir: str = "f12://experiments/p1_backtest/forecasts",
+    cutoffs: Sequence[date] | None = None,
+    output_dir: str | Path = "experiments",
+    horizon: int = HORIZON,
+    max_series: int | None = None,
+) -> pd.DataFrame:
+    """Run strictly causal nested walk-forward evaluation for CovariateResidualAdapter(mode='v2')."""
+    panel_path = resolve_uri(f"f12://processed/panel/{panel_version}/panel.parquet")
+    panel = pd.read_parquet(panel_path)
+    panel["_date"] = pd.to_datetime(panel["date"]).dt.date
+
+    series_ids: list[str] | None = None
+    if max_series is not None:
+        series_ids = sorted(panel["series_id"].unique().tolist())[:max_series]
+        panel = panel[panel["series_id"].isin(series_ids)].copy()
+
+    cutoff_list = sorted(pd.Timestamp(c).date() for c in (cutoffs or DEFAULT_CUTOFFS))
+    p1_root = resolve_uri(cache_dir)
+    p4_cache_root = resolve_uri("f12://experiments/p4_adapter_v2/forecasts")
+    out_dir = Path(output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    cached: dict[str, dict[date, pd.DataFrame]] = {m: {} for m in ("timesfm", "chronos_bolt")}
+    for m_name in cached:
+        for c_date in cutoff_list:
+            pq = p1_root / m_name / f"{c_date.isoformat()}.parquet"
+            df = pd.read_parquet(pq)
+            if series_ids is not None:
+                df = df[df["series_id"].isin(series_ids)].copy()
+            cached[m_name][c_date] = df
+
+    fold_rows: list[dict[str, Any]] = []
+    oos_adap_hist: dict[str, list[pd.DataFrame]] = {"timesfm": [], "chronos_bolt": []}
+
+    for idx, c_date in enumerate(cutoff_list):
+        obs_panel = panel[panel["_date"] <= c_date].drop(columns=["_date"])
+        inf_panel = mask_panel_for_inference(panel.drop(columns=["_date"]), cutoff=c_date, horizon=horizon)
+
+        for fm_name in ("timesfm", "chronos_bolt"):
+            raw_fc = cached[fm_name][c_date]
+            m_raw = _score_fold(raw_fc, panel, c_date, horizon)
+            fold_rows.append({"model": fm_name, "cutoff": c_date.isoformat(), "row_type": "fold", **m_raw})
+
+            if idx == 0:
+                adap_fc = raw_fc.copy()
+            elif idx == 1:
+                c0 = cutoff_list[0]
+                c0_fc = cached[fm_name][c0]
+                adapter = CovariateResidualAdapter(version=f"{fm_name}-adapter-v2", horizon=horizon, mode="v2")
+                adapter.fit(obs_panel, train_end=c_date, base_forecasts=c0_fc)
+                c0_dates = sorted(pd.to_datetime(c0_fc["date"]).dt.date.unique())
+                val_dates = set(c0_dates[len(c0_dates) // 2 :])
+                val_c0 = c0_fc[pd.to_datetime(c0_fc["date"]).dt.date.isin(val_dates)]
+                adapter.tune_family_gammas(obs_panel, val_c0)
+                adap_fc = adapter.predict(inf_panel, cutoff=c_date, horizon=horizon, series_ids=series_ids, base_forecasts=raw_fc)
+            else:
+                train_sub = pd.concat([cached[fm_name][tc] for tc in cutoff_list[: idx - 1]], ignore_index=True)
+                val_multi = pd.concat([cached[fm_name][tc] for tc in cutoff_list[1:idx]], ignore_index=True)
+                tuner = CovariateResidualAdapter(version=f"{fm_name}-adapter-v2", horizon=horizon, mode="v2")
+                tuner.fit(obs_panel, train_end=cutoff_list[idx - 1], base_forecasts=train_sub)
+                gammas = tuner.tune_family_gammas(obs_panel, val_multi)
+
+                full_train = pd.concat([cached[fm_name][tc] for tc in cutoff_list[:idx]], ignore_index=True)
+                adapter = CovariateResidualAdapter(version=f"{fm_name}-adapter-v2", horizon=horizon, mode="v2")
+                adapter.fit(obs_panel, train_end=c_date, base_forecasts=full_train)
+                adapter.gamma_by_family_ = gammas
+                adapter.default_gamma_ = 0.0
+                adap_fc = adapter.predict(inf_panel, cutoff=c_date, horizon=horizon, series_ids=series_ids, base_forecasts=raw_fc)
+
+            validate_forecast_frame(adap_fc)
+            _atomic_write_parquet(adap_fc, p4_cache_root / f"{fm_name}_adapter_v2" / f"{c_date.isoformat()}.parquet")
+            m_adap = _score_fold(adap_fc, panel, c_date, horizon)
+            fold_rows.append({"model": f"{fm_name}+adapter_v2", "cutoff": c_date.isoformat(), "row_type": "fold", **m_adap})
+
+            if oos_adap_hist[fm_name]:
+                cal = ConformalCalibrator().fit(pd.concat(oos_adap_hist[fm_name], ignore_index=True), obs_panel, target_coverage=0.80)
+                cal_fc = cal.calibrate(adap_fc, panel=obs_panel)
+            else:
+                cal_fc = adap_fc.copy()
+            validate_forecast_frame(cal_fc)
+            m_cal = _score_fold(cal_fc, panel, c_date, horizon)
+            fold_rows.append({"model": f"{fm_name}+adapter_v2+conformal", "cutoff": c_date.isoformat(), "row_type": "fold", **m_cal})
+            oos_adap_hist[fm_name].append(adap_fc)
+
+    summary_df = pd.DataFrame(fold_rows)
+    if not summary_df.empty:
+        metric_cols = [c for c in summary_df.columns if c not in ("model", "cutoff", "row_type")]
+        mean_df = (
+            summary_df.groupby("model", as_index=False)[metric_cols]
+            .mean()
+            .assign(cutoff="MEAN", row_type="overall")
+        )
+        summary_df = pd.concat([summary_df, mean_df], ignore_index=True)
+
+    summary_df.to_csv(out_dir / "p4_adapter_v2.csv", index=False)
+    return summary_df
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run Phase 2 experiments on cached P1 forecasts.")
     parser.add_argument("--panel-version", default="v1", help="Panel version.")
     parser.add_argument("--cache-dir", default="f12://experiments/p1_backtest/forecasts", help="P1 cache dir.")
-    parser.add_argument("--cutoffs", default=None, help="Comma-separated YYYY-MM-DD cutoffs.")
+    parser.add_argument("--cutoffs", default=None, help="Comma-separated YYYY-MM-DD cutoffs or 'ext'.")
     parser.add_argument("--output-dir", default="experiments", help="Output directory for CSVs.")
     parser.add_argument("--max-series", type=int, default=None, help="Optional series cap.")
     parser.add_argument("--skip-ablation", action="store_true", help="Skip adapter signal ablation.")
+    parser.add_argument("--adapter", choices=["v1", "v2"], default="v1", help="Adapter version.")
+    parser.add_argument("--adapter-only", action="store_true", help="Run adapter v2 evaluation only.")
     args = parser.parse_args()
 
-    cutoffs = (
-        [date.fromisoformat(c.strip()) for c in args.cutoffs.split(",") if c.strip()]
-        if args.cutoffs
-        else None
-    )
-    df = run_p2_experiments(
-        panel_version=args.panel_version,
-        cache_dir=args.cache_dir,
-        cutoffs=cutoffs,
-        output_dir=args.output_dir,
-        max_series=args.max_series,
-        skip_ablation=args.skip_ablation,
-    )
+    cutoffs = _parse_cutoffs(args.cutoffs)
+    if args.adapter == "v2":
+        df = run_p2_adapter_v2(
+            panel_version=args.panel_version,
+            cache_dir=args.cache_dir,
+            cutoffs=cutoffs,
+            output_dir=args.output_dir,
+            max_series=args.max_series,
+        )
+    else:
+        df = run_p2_experiments(
+            panel_version=args.panel_version,
+            cache_dir=args.cache_dir,
+            cutoffs=cutoffs,
+            output_dir=args.output_dir,
+            max_series=args.max_series,
+            skip_ablation=args.skip_ablation,
+        )
     print(df.to_string(index=False))
 
 
