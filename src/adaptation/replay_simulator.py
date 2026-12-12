@@ -22,6 +22,7 @@ from src.contracts.adaptation import (
 )
 from src.contracts.forecasting import HORIZON
 from src.forecasting.base import resolve_uri
+from src.forecasting.features import mask_panel_for_inference
 
 REPLAY_START = date(2015, 7, 1)
 REPLAY_END = date(2017, 7, 18)
@@ -84,6 +85,7 @@ def run_replay(
     run_id: str | None = None,
     challenger_builder: Callable[[str, pd.DataFrame, date], tuple[Any, str]] | None = None,
     eval_fn: Callable[[Any, pd.DataFrame, date], dict[str, float]] | None = None,
+    preserve_champion: bool = False,
     config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Walk forward across cutoffs comparing static vs. drift-triggered adaptive tracks."""
@@ -109,6 +111,15 @@ def run_replay(
 
     static_model = initial_model
     adaptive_model = initial_model
+
+    initial_champion_version: str | None = None
+    if preserve_champion:
+        try:
+            from src.registry.registry import get_champion
+
+            initial_champion_version = get_champion().version
+        except RuntimeError:
+            initial_champion_version = None
 
     static_eval_rows: list[pd.DataFrame] = []
     adaptive_eval_rows: list[pd.DataFrame] = []
@@ -157,9 +168,12 @@ def run_replay(
                         decision.strategy, obs_panel, c_date
                     )
 
-        # Forecast forward from c_date for both tracks
-        s_fc = static_model.predict(obs_panel, cutoff=c_date, horizon=horizon)
-        a_fc = adaptive_model.predict(obs_panel, cutoff=c_date, horizon=horizon)
+        # Forecast forward from c_date for both tracks using leakage-safe masked panel
+        inf_panel = mask_panel_for_inference(
+            panel, cutoff=c_date, horizon=horizon
+        )
+        s_fc = static_model.predict(inf_panel, cutoff=c_date, horizon=horizon)
+        a_fc = adaptive_model.predict(inf_panel, cutoff=c_date, horizon=horizon)
         static_eval_rows.append(s_fc)
         adaptive_eval_rows.append(a_fc)
 
@@ -205,6 +219,11 @@ def run_replay(
         f"{base_uri}/summary.json",
         json.dumps({"run_id": resolved_run_id, "summary": summary_rows}, indent=2) + "\n",
     )
+    if preserve_champion and initial_champion_version is not None:
+        from src.registry.registry import promote
+
+        promote(initial_champion_version, reason="restore champion after historical replay")
+
     return result
 
 

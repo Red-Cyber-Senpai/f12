@@ -130,6 +130,40 @@ def test_select_strategy_escalation() -> None:
     assert s_sev in ADAPTATION_STRATEGIES and s_sev == "chronos_finetune"
 
 
+def test_adaptation_handles_empty_ensemble_champion_gracefully(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import timedelta
+    from src.forecasting.ensemble_router import EnsembleRouter
+
+    monkeypatch.setenv("F12_DATA_ROOT", str(tmp_path))
+    _seed_champion()
+
+    start = date(2016, 3, 1)
+    panel = pd.DataFrame(
+        [
+            {"series_id": "1__GROCERY I", "date": start + timedelta(days=i), "sales": 100.0}
+            for i in range(60)
+        ]
+    )
+    report = DriftReport(
+        as_of="2016-04-24",
+        model_version="ens-v1",
+        share_series_drifting=0.15,
+        trigger=True,
+        trigger_reason="share_series_drifting>0.10",
+    )
+    empty_ens = EnsembleRouter(version="ens-v1")
+    decision = run_adaptation(
+        report,
+        panel,
+        as_of=date(2016, 4, 24),
+        champion_model=empty_ens,
+        config={"min_wql_gain": 0.02, "coverage_band": [0.0, 1.0]},
+    )
+    validate_adaptation_decision(decision)
+
+
 def test_adaptation_import_light_no_torch() -> None:
     proc = subprocess.run(
         [
