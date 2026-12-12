@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import tempfile
 import time
 from pathlib import Path
@@ -135,3 +136,45 @@ def ingest_weather(
         storage.publish(tmp_path, WEATHER_DAILY_URI)
 
     return WEATHER_DAILY_URI
+
+
+def add_weather_forecast_proxy(
+    df: pd.DataFrame,
+    *,
+    lead_days: int = 1,
+    seed: int = 42,
+) -> pd.DataFrame:
+    """Add deterministic seeded weather forecast-proxy columns temp_max_c_fc and precip_mm_fc."""
+    out = df.copy()
+    if lead_days <= 0:
+        out["temp_max_c_fc"] = out["temp_max_c"].astype("float32")
+        out["precip_mm_fc"] = np.clip(out["precip_mm"], 0.0, None).astype("float32")
+        return out
+
+    sigma_temp = 0.5 + 0.15 * lead_days
+    sigma_precip = 0.1 + 0.03 * lead_days
+
+    temp_fc = np.empty(len(out), dtype=np.float32)
+    precip_fc = np.empty(len(out), dtype=np.float32)
+
+    cities = out["city"].astype(str).to_numpy()
+    dates = out["date"].astype(str).to_numpy()
+    temps = out["temp_max_c"].to_numpy(dtype=np.float64)
+    precips = out["precip_mm"].to_numpy(dtype=np.float64)
+
+    for i in range(len(out)):
+        if np.isnan(temps[i]) and np.isnan(precips[i]):
+            temp_fc[i] = np.nan
+            precip_fc[i] = np.nan
+            continue
+        key = f"{cities[i]}|{dates[i]}|{seed}".encode("utf-8")
+        row_seed = int.from_bytes(hashlib.sha256(key).digest()[:8], "little")
+        rng = np.random.default_rng(row_seed)
+        temp_fc[i] = np.float32(temps[i] + rng.normal(0.0, sigma_temp))
+        precip_fc[i] = np.float32(
+            max(0.0, precips[i] * float(np.exp(rng.normal(0.0, sigma_precip))))
+        )
+
+    out["temp_max_c_fc"] = temp_fc
+    out["precip_mm_fc"] = precip_fc
+    return out

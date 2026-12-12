@@ -19,8 +19,16 @@ def main() -> None:
     )
     parser.add_argument(
         "--panel-version",
+        "--version",
+        dest="panel_version",
         default="v1",
         help="Panel version directory under f12://processed/panel/ (default: v1).",
+    )
+    parser.add_argument(
+        "--weather-fc-seed",
+        type=int,
+        default=42,
+        help="Deterministic seed for weather forecast-proxy in v2 (default: 42).",
     )
     parser.add_argument(
         "--chunksize",
@@ -41,6 +49,7 @@ def main() -> None:
         chunksize=args.chunksize,
         panel_version=args.panel_version,
         with_signals=not args.no_signals,
+        weather_fc_seed=args.weather_fc_seed,
     )
     panel_uri, meta_uri = publish_panel(panel, meta, panel_version=args.panel_version)
     print(f"Published {panel_uri} ({len(panel):,} rows) and {meta_uri}")

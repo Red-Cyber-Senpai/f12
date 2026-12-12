@@ -109,6 +109,7 @@ def build_c1_panel(
     chunksize: int = 2_000_000,
     panel_version: str = "v1",
     with_signals: bool = True,
+    weather_fc_seed: int = 42,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Build and validate a C1 panel DataFrame and its metadata from raw Favorita CSVs."""
     train_path = raw_dir / "train.csv"
@@ -251,16 +252,36 @@ def build_c1_panel(
             t_df = pd.read_parquet(storage.resolve(trends_uri))
             t_df["date"] = pd.to_datetime(t_df["date"]).dt.date
             t_df = t_df.drop_duplicates(subset=["family", "date"], keep="last")
+            join_cols = ["family", "date", "search_index"]
+            if "search_trends_missing" in t_df.columns:
+                join_cols.append("search_trends_missing")
             panel = panel.drop(columns=["search_index"]).merge(
-                t_df[["family", "date", "search_index"]],
+                t_df[join_cols],
                 on=["family", "date"],
                 how="left",
             )
+            if "search_trends_missing" not in panel.columns:
+                panel["search_trends_missing"] = panel["search_index"].isna().astype("int8")
+            else:
+                panel["search_trends_missing"] = (
+                    panel["search_trends_missing"].fillna(1).astype("int8")
+                )
             cov = float(panel["search_index"].notna().mean() * 100.0)
+            fam_cov = int(panel.loc[panel["search_index"].notna(), "family"].nunique())
+            fam_tot = int(panel["family"].nunique())
             signals_meta["search_trends"] = {
                 "coverage_pct": round(cov, 2),
                 "last_date": str(t_df["date"].max()) if not t_df.empty else None,
+                "families_covered": fam_cov,
+                "families_total": fam_tot,
             }
+
+    if panel_version == "v2":
+        from src.signals.weather import add_weather_forecast_proxy
+
+        panel = add_weather_forecast_proxy(panel, lead_days=1, seed=weather_fc_seed)
+        if "search_trends_missing" not in panel.columns:
+            panel["search_trends_missing"] = panel["search_index"].isna().astype("int8")
 
     # Enforce exact C1 dtypes
     panel["store_nbr"] = panel["store_nbr"].astype("int16")
@@ -294,6 +315,9 @@ def build_c1_panel(
         },
         "signals": signals_meta,
     }
+    if panel_version == "v2":
+        meta["weather_fc_method"] = "seeded_noise_proxy"
+        meta["weather_fc_seed"] = weather_fc_seed
     validate_panel(panel, meta=meta)
     return panel, meta
 
