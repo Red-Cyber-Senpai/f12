@@ -137,3 +137,44 @@ def test_replay_cli_help_no_torch() -> None:
         check=False,
     )
     assert proc.returncode == 0, f"stderr: {proc.stderr}"
+
+
+def test_replay_default_challenger_diverges_from_static(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("F12_DATA_ROOT", str(tmp_path))
+
+    start = date(2016, 1, 1)
+    shift_date = date(2016, 3, 15)
+    n_days = 140
+    rng = np.random.default_rng(23)
+
+    rows = []
+    for d_idx in range(n_days):
+        cur = start + timedelta(days=d_idx)
+        base_sales = 200.0 if cur >= shift_date else 100.0
+        for s_idx in range(2):
+            rows.append(
+                {
+                    "series_id": f"{s_idx + 1}__GROCERY I",
+                    "date": cur,
+                    "sales": float(base_sales + rng.normal(0, 1.0)),
+                    "oil_price": 50.0,
+                }
+            )
+    panel = pd.DataFrame(rows)
+    cutoffs = [start + timedelta(days=35 + 7 * k) for k in range(10)]
+    initial_model = LevelModel("static_init", "init-v1", pred_val=100.0)
+
+    result = run_replay(
+        panel,
+        initial_model,
+        cutoffs=cutoffs,
+        horizon=7,
+        run_id="test-replay-default",
+        config={"min_wql_gain": 0.01, "coverage_band": [0.0, 1.0]},
+    )
+
+    summary_by_policy = {r["policy"]: r for r in result["summary"]}
+    assert summary_by_policy["adaptive"]["promotions"] >= 1
+    assert summary_by_policy["adaptive"]["mean_wql"] != summary_by_policy["static"]["mean_wql"]

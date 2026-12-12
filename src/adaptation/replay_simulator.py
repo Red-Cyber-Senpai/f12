@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import tempfile
@@ -109,8 +110,8 @@ def run_replay(
     pan_work = panel.copy()
     pan_work["_date"] = pd.to_datetime(pan_work["date"]).dt.date
 
-    static_model = initial_model
-    adaptive_model = initial_model
+    static_model = copy.deepcopy(initial_model)
+    adaptive_model = copy.deepcopy(initial_model)
 
     initial_champion_version: str | None = None
     if preserve_champion:
@@ -127,55 +128,61 @@ def run_replay(
     drift_reports: list[DriftReport] = []
     decisions: list[AdaptationDecision] = []
 
-    for c_date in cutoff_list:
-        # Strict temporal discipline: only rows <= c_date for model input & drift detection
-        obs_panel = pan_work[pan_work["_date"] <= c_date].drop(columns=["_date"])
+    try:
+        for c_date in cutoff_list:
+            # Strict temporal discipline: only rows <= c_date for model input & drift detection
+            obs_panel = pan_work[pan_work["_date"] <= c_date].drop(columns=["_date"])
 
-        # Realize errors from previous adaptive forecasts whose target dates <= c_date
-        if adaptive_eval_rows:
-            past_fc = pd.concat(adaptive_eval_rows, ignore_index=True)
-            past_fc_realized = past_fc[pd.to_datetime(past_fc["date"]).dt.date <= c_date]
-            if not past_fc_realized.empty:
-                err_df = _score_forecasts(past_fc_realized, obs_panel)
-                if not err_df.empty:
-                    adaptive_history_errors = [err_df]
+            # Realize errors from previous adaptive forecasts whose target dates <= c_date
+            if adaptive_eval_rows:
+                past_fc = pd.concat(adaptive_eval_rows, ignore_index=True)
+                past_fc_realized = past_fc[pd.to_datetime(past_fc["date"]).dt.date <= c_date]
+                if not past_fc_realized.empty:
+                    err_df = _score_forecasts(past_fc_realized, obs_panel)
+                    if not err_df.empty:
+                        adaptive_history_errors = [err_df]
 
-        if adaptive_history_errors:
-            report = detect_drift(
-                adaptive_history_errors[0], obs_panel, as_of=c_date, config=cfg
-            )
-            validate_drift_report(report)
-            drift_reports.append(report)
-            _atomic_write_text(
-                f"f12://monitoring/drift/{c_date.isoformat()}.json",
-                json.dumps(report.to_dict(), indent=2) + "\n",
-            )
-
-            if report.trigger:
-                decision = run_adaptation(
-                    report,
-                    obs_panel,
-                    as_of=c_date,
-                    champion_model=adaptive_model,
-                    challenger_builder=challenger_builder,
-                    eval_fn=eval_fn,
-                    config=cfg,
+            if adaptive_history_errors:
+                report = detect_drift(
+                    adaptive_history_errors[0], obs_panel, as_of=c_date, config=cfg
                 )
-                validate_adaptation_decision(decision)
-                decisions.append(decision)
-                if decision.promoted and challenger_builder is not None:
-                    adaptive_model, _ = challenger_builder(
-                        decision.strategy, obs_panel, c_date
-                    )
+                validate_drift_report(report)
+                drift_reports.append(report)
+                _atomic_write_text(
+                    f"f12://monitoring/drift/{c_date.isoformat()}.json",
+                    json.dumps(report.to_dict(), indent=2) + "\n",
+                )
 
-        # Forecast forward from c_date for both tracks using leakage-safe masked panel
-        inf_panel = mask_panel_for_inference(
-            panel, cutoff=c_date, horizon=horizon
-        )
-        s_fc = static_model.predict(inf_panel, cutoff=c_date, horizon=horizon)
-        a_fc = adaptive_model.predict(inf_panel, cutoff=c_date, horizon=horizon)
-        static_eval_rows.append(s_fc)
-        adaptive_eval_rows.append(a_fc)
+                if report.trigger:
+                    promoted_holder: list[Any] = []
+                    decision = run_adaptation(
+                        report,
+                        obs_panel,
+                        as_of=c_date,
+                        champion_model=adaptive_model,
+                        challenger_builder=challenger_builder,
+                        eval_fn=eval_fn,
+                        out_challenger=promoted_holder,
+                        config=cfg,
+                    )
+                    validate_adaptation_decision(decision)
+                    decisions.append(decision)
+                    if decision.promoted and promoted_holder:
+                        adaptive_model = promoted_holder[0]
+
+            # Forecast forward from c_date for both tracks using leakage-safe masked panel
+            inf_panel = mask_panel_for_inference(
+                panel, cutoff=c_date, horizon=horizon
+            )
+            s_fc = static_model.predict(inf_panel, cutoff=c_date, horizon=horizon)
+            a_fc = adaptive_model.predict(inf_panel, cutoff=c_date, horizon=horizon)
+            static_eval_rows.append(s_fc)
+            adaptive_eval_rows.append(a_fc)
+    finally:
+        if preserve_champion and initial_champion_version is not None:
+            from src.registry.registry import promote
+
+            promote(initial_champion_version, reason="restore champion after historical replay")
 
     # Score both tracks against full panel actuals
     s_all = _score_forecasts(pd.concat(static_eval_rows, ignore_index=True), panel)
@@ -219,11 +226,6 @@ def run_replay(
         f"{base_uri}/summary.json",
         json.dumps({"run_id": resolved_run_id, "summary": summary_rows}, indent=2) + "\n",
     )
-    if preserve_champion and initial_champion_version is not None:
-        from src.registry.registry import promote
-
-        promote(initial_champion_version, reason="restore champion after historical replay")
-
     return result
 
 

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import tempfile
+import time
 from pathlib import Path
 
 from src.contracts.registry import (
@@ -61,7 +63,20 @@ def _atomic_write_registry(registry: Registry, uri: str = REGISTRY_URI) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(payload)
-        os.replace(tmp_path, dest)
+        for attempt in range(3):
+            try:
+                os.replace(tmp_path, dest)
+                return
+            except OSError as exc:
+                if exc.errno in (errno.EBUSY, errno.EACCES) and attempt < 2:
+                    time.sleep(0.2)
+                    continue
+                if exc.errno in (errno.EBUSY, errno.EACCES):
+                    dest.write_text(payload, encoding="utf-8")
+                    if os.path.exists(tmp_path):
+                        os.unlink(tmp_path)
+                    return
+                raise
     except Exception:
         if os.path.exists(tmp_path):
             os.unlink(tmp_path)

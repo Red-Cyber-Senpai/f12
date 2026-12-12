@@ -127,6 +127,7 @@ def run_adaptation(
     champion_model: Any = None,
     challenger_builder: Callable[[str, pd.DataFrame, date], tuple[Any, str]] | None = None,
     eval_fn: Callable[[Any, pd.DataFrame, date], dict[str, float]] | None = None,
+    out_challenger: list[Any] | None = None,
     config: dict[str, Any] | None = None,
 ) -> AdaptationDecision:
     """Run drift-triggered adaptation, gate evaluation, and conditional promotion."""
@@ -224,6 +225,8 @@ def run_adaptation(
         register(rec)
         if passed_gate:
             promote(candidate_version, reason=f"{decision_id}: wql_gain={wql_gain:.4f}")
+            if out_challenger is not None:
+                out_challenger.append(challenger_model)
 
     reason = (
         f"wql_gain={wql_gain:.4f} >= {min_wql_gain}, coverage_80={cand_cov:.3f} in {cov_band}"
