@@ -20,6 +20,7 @@ from src.contracts.forecasting import (
 )
 from src.forecasting.base import resolve_uri
 from src.forecasting.factory import KNOWN_FORECASTERS, build_forecaster, load_forecaster
+from src.forecasting.features import mask_panel_for_inference
 
 
 def _atomic_write_bytes(uri: str, data: bytes) -> None:
@@ -92,8 +93,9 @@ def run_batch_forecast(
         artifact_dir = rec.artifact_uri
         forecaster = load_forecaster(artifact_dir)
 
+    inf_panel = mask_panel_for_inference(panel, cutoff=cutoff, horizon=horizon)
     forecasts = forecaster.predict(
-        panel, cutoff=cutoff, horizon=horizon, series_ids=series_ids
+        inf_panel, cutoff=cutoff, horizon=horizon, series_ids=series_ids
     )
 
     # Optional conformal calibration if calibrator artifact exists beside model

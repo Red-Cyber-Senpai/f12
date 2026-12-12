@@ -15,6 +15,7 @@ from src.contracts.forecasting import HORIZON, validate_forecast_frame
 from src.evaluation.metrics import compute_metrics
 from src.forecasting.base import resolve_uri
 from src.forecasting.factory import build_forecaster
+from src.forecasting.features import mask_panel_for_inference
 
 DEFAULT_CUTOFFS: tuple[date, ...] = (
     date(2017, 1, 31),
@@ -70,10 +71,13 @@ def run_p1_backtest(
                 forecasts = pd.read_parquet(pq_path)
             else:
                 obs_panel = panel[panel["_date"] <= c_date].drop(columns=["_date"])
+                inf_panel = mask_panel_for_inference(
+                    panel.drop(columns=["_date"]), cutoff=c_date, horizon=horizon
+                )
                 forecaster = build_forecaster(model_name)
                 forecaster.fit(obs_panel, train_end=c_date)
                 forecasts = forecaster.predict(
-                    obs_panel, cutoff=c_date, horizon=horizon, series_ids=series_ids
+                    inf_panel, cutoff=c_date, horizon=horizon, series_ids=series_ids
                 )
                 validate_forecast_frame(forecasts)
                 _atomic_write_parquet(forecasts, pq_path)

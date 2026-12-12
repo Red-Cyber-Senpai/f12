@@ -17,6 +17,7 @@ from src.evaluation.metrics import compute_metrics
 from src.forecasting.base import resolve_uri
 from src.forecasting.conformal_calibrator import ConformalCalibrator
 from src.forecasting.ensemble_router import EnsembleRouter
+from src.forecasting.features import mask_panel_for_inference
 from src.forecasting.residual_adapter import CovariateResidualAdapter, run_adapter_ablation
 
 DEFAULT_CUTOFFS: tuple[date, ...] = (
@@ -106,6 +107,9 @@ def run_p2_experiments(
         c_date = cutoff_list[idx]
         train_cutoffs = cutoff_list[:idx]
         obs_panel = panel[panel["_date"] <= c_date].drop(columns=["_date"])
+        inf_panel = mask_panel_for_inference(
+            panel.drop(columns=["_date"]), cutoff=c_date, horizon=horizon
+        )
 
         # 1. Raw Phase 1 baselines on this fold
         for base_name in ("timesfm", "chronos_bolt", "lgbm_quantile"):
@@ -119,7 +123,7 @@ def run_p2_experiments(
             adapter = CovariateResidualAdapter(version=f"{fm_name}-adapter-v1", horizon=horizon)
             adapter.fit(obs_panel, train_end=c_date, base_forecasts=base_train_df)
             adap_fc = adapter.predict(
-                obs_panel, cutoff=c_date, horizon=horizon, series_ids=series_ids, base_forecasts=cached[fm_name][c_date]
+                inf_panel, cutoff=c_date, horizon=horizon, series_ids=series_ids, base_forecasts=cached[fm_name][c_date]
             )
             validate_forecast_frame(adap_fc)
             adapted_preds[fm_name] = adap_fc
@@ -138,12 +142,14 @@ def run_p2_experiments(
         router.fit(obs_panel, train_end=c_date, component_forecasts=comp_train)
 
         comp_eval = {
-            "timesfm": adapted_preds["timesfm"],
-            "chronos_bolt": adapted_preds["chronos_bolt"],
+            "timesfm": cached["timesfm"][c_date],
+            "chronos_bolt": cached["chronos_bolt"][c_date],
+            "timesfm+adapter": adapted_preds["timesfm"],
+            "chronos_bolt+adapter": adapted_preds["chronos_bolt"],
             "lgbm_quantile": cached["lgbm_quantile"][c_date],
         }
         ens_fc = router.predict(
-            obs_panel, cutoff=c_date, horizon=horizon, series_ids=series_ids, component_forecasts=comp_eval
+            inf_panel, cutoff=c_date, horizon=horizon, series_ids=series_ids, component_forecasts=comp_eval
         )
         validate_forecast_frame(ens_fc)
         _atomic_write_parquet(ens_fc, p2_cache_root / "ensemble" / f"{c_date.isoformat()}.parquet")
