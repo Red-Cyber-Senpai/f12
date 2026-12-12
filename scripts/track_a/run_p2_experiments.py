@@ -413,6 +413,41 @@ def run_p4_ensemble_v2(
     return summary_df
 
 
+def compare_panel_v1_v2(
+    cache_dir: str = "f12://experiments/p1_backtest/forecasts",
+    cutoffs: Sequence[date] | None = None,
+    output_dir: str | Path = "experiments",
+    horizon: int = HORIZON,
+    max_series: int | None = None,
+) -> pd.DataFrame:
+    """Compare Sparse EnsembleRouter v2 + Adapter v2 on panel/v1 vs panel/v2."""
+    df_v1 = run_p4_ensemble_v2(
+        panel_version="v1",
+        cache_dir=cache_dir,
+        cutoffs=cutoffs,
+        output_dir=output_dir,
+        horizon=horizon,
+        max_series=max_series,
+    )
+    df_v1 = df_v1[df_v1["row_type"] == "overall"].assign(panel_version="v1")
+
+    df_v2 = run_p4_ensemble_v2(
+        panel_version="v2",
+        cache_dir=cache_dir,
+        cutoffs=cutoffs,
+        output_dir=output_dir,
+        horizon=horizon,
+        max_series=max_series,
+    )
+    df_v2 = df_v2[df_v2["row_type"] == "overall"].assign(panel_version="v2")
+
+    comp = pd.concat([df_v1, df_v2], ignore_index=True)
+    out_dir = Path(output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    comp.to_csv(out_dir / "p5_panel_v1_vs_v2.csv", index=False)
+    return comp
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run Phase 2 experiments on cached P1 forecasts.")
     parser.add_argument("--panel-version", default="v1", help="Panel version.")
@@ -424,10 +459,18 @@ def main() -> None:
     parser.add_argument("--adapter", choices=["v1", "v2"], default="v1", help="Adapter version.")
     parser.add_argument("--adapter-only", action="store_true", help="Run adapter v2 evaluation only.")
     parser.add_argument("--ensemble-v2", action="store_true", help="Run sparse EnsembleRouter v2 evaluation.")
+    parser.add_argument("--compare-panel-v1-v2", action="store_true", help="Compare panel/v1 vs panel/v2.")
     args = parser.parse_args()
 
     cutoffs = _parse_cutoffs(args.cutoffs)
-    if args.ensemble_v2:
+    if args.compare_panel_v1_v2:
+        df = compare_panel_v1_v2(
+            cache_dir=args.cache_dir,
+            cutoffs=cutoffs,
+            output_dir=args.output_dir,
+            max_series=args.max_series,
+        )
+    elif args.ensemble_v2:
         df = run_p4_ensemble_v2(
             panel_version=args.panel_version,
             cache_dir=args.cache_dir,
