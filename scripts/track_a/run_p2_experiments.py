@@ -320,6 +320,99 @@ def run_p2_adapter_v2(
     return summary_df
 
 
+def run_p4_ensemble_v2(
+    panel_version: str = "v1",
+    cache_dir: str = "f12://experiments/p1_backtest/forecasts",
+    cutoffs: Sequence[date] | None = None,
+    output_dir: str | Path = "experiments",
+    horizon: int = HORIZON,
+    max_series: int | None = None,
+) -> pd.DataFrame:
+    """Run causal nested walk-forward evaluation for Sparse EnsembleRouter v2."""
+    panel_path = resolve_uri(f"f12://processed/panel/{panel_version}/panel.parquet")
+    panel = pd.read_parquet(panel_path)
+    panel["_date"] = pd.to_datetime(panel["date"]).dt.date
+
+    series_ids: list[str] | None = None
+    if max_series is not None:
+        series_ids = sorted(panel["series_id"].unique().tolist())[:max_series]
+        panel = panel[panel["series_id"].isin(series_ids)].copy()
+
+    cutoff_list = sorted(pd.Timestamp(c).date() for c in (cutoffs or DEFAULT_CUTOFFS))
+    p1_root = resolve_uri(cache_dir)
+    p4_adap_root = resolve_uri("f12://experiments/p4_adapter_v2/forecasts")
+    out_dir = Path(output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    comp_sources = {
+        "timesfm": p1_root / "timesfm",
+        "chronos_bolt": p1_root / "chronos_bolt",
+        "lgbm_quantile": p1_root / "lgbm_quantile",
+        "timesfm+adapter_v2": p4_adap_root / "timesfm_adapter_v2",
+        "chronos_bolt+adapter_v2": p4_adap_root / "chronos_bolt_adapter_v2",
+    }
+    cached: dict[str, dict[date, pd.DataFrame]] = {k: {} for k in comp_sources}
+    for cname, cdir in comp_sources.items():
+        for c_date in cutoff_list:
+            pq = cdir / f"{c_date.isoformat()}.parquet"
+            if pq.exists():
+                df = pd.read_parquet(pq)
+                if series_ids is not None:
+                    df = df[df["series_id"].isin(series_ids)].copy()
+                cached[cname][c_date] = df
+
+    active_comps = [c for c, cmap in cached.items() if len(cmap) == len(cutoff_list)]
+    fold_rows: list[dict[str, Any]] = []
+    oos_ens_hist: list[pd.DataFrame] = []
+
+    for idx in range(1, len(cutoff_list)):
+        c_date = cutoff_list[idx]
+        obs_panel = panel[panel["_date"] <= c_date].drop(columns=["_date"])
+        inf_panel = mask_panel_for_inference(panel.drop(columns=["_date"]), cutoff=c_date, horizon=horizon)
+
+        for cname in active_comps:
+            m_c = _score_fold(cached[cname][c_date], panel, c_date, horizon)
+            fold_rows.append({"model": cname, "cutoff": c_date.isoformat(), "row_type": "fold", **m_c})
+
+        comp_tr = {
+            c: pd.concat([cached[c][tc] for tc in cutoff_list[:idx]], ignore_index=True)
+            for c in active_comps
+        }
+        router = EnsembleRouter(version="ensemble-v2", horizon=horizon)
+        if idx >= 2:
+            comp_tr_sub = {
+                c: pd.concat([cached[c][tc] for tc in cutoff_list[: idx - 1]], ignore_index=True)
+                for c in active_comps
+            }
+            comp_val = {c: cached[c][cutoff_list[idx - 1]] for c in active_comps}
+            router.fit_sparse_weights(comp_tr_sub, obs_panel, val_component_forecasts=comp_val, val_actuals_panel=obs_panel)
+        else:
+            router.fit_sparse_weights(comp_tr, obs_panel)
+
+        comp_eval = {c: cached[c][c_date] for c in active_comps}
+        ens_fc = router.predict(inf_panel, cutoff=c_date, horizon=horizon, series_ids=series_ids, component_forecasts=comp_eval)
+        validate_forecast_frame(ens_fc)
+        fold_rows.append({"model": "ensemble_v2", "cutoff": c_date.isoformat(), "row_type": "fold", **_score_fold(ens_fc, panel, c_date, horizon)})
+
+        if oos_ens_hist:
+            cal = ConformalCalibrator().fit(pd.concat(oos_ens_hist, ignore_index=True), obs_panel, target_coverage=0.80)
+            cal_fc = cal.calibrate(ens_fc, panel=obs_panel)
+        else:
+            cal_fc = ens_fc.copy()
+        validate_forecast_frame(cal_fc)
+        fold_rows.append({"model": "ensemble_v2+conformal", "cutoff": c_date.isoformat(), "row_type": "fold", **_score_fold(cal_fc, panel, c_date, horizon)})
+        oos_ens_hist.append(ens_fc)
+
+    summary_df = pd.DataFrame(fold_rows)
+    if not summary_df.empty:
+        metric_cols = [c for c in summary_df.columns if c not in ("model", "cutoff", "row_type")]
+        mean_df = summary_df.groupby("model", as_index=False)[metric_cols].mean().assign(cutoff="MEAN", row_type="overall")
+        summary_df = pd.concat([summary_df, mean_df], ignore_index=True)
+
+    summary_df.to_csv(out_dir / "p4_ensemble_v2.csv", index=False)
+    return summary_df
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run Phase 2 experiments on cached P1 forecasts.")
     parser.add_argument("--panel-version", default="v1", help="Panel version.")
@@ -330,10 +423,19 @@ def main() -> None:
     parser.add_argument("--skip-ablation", action="store_true", help="Skip adapter signal ablation.")
     parser.add_argument("--adapter", choices=["v1", "v2"], default="v1", help="Adapter version.")
     parser.add_argument("--adapter-only", action="store_true", help="Run adapter v2 evaluation only.")
+    parser.add_argument("--ensemble-v2", action="store_true", help="Run sparse EnsembleRouter v2 evaluation.")
     args = parser.parse_args()
 
     cutoffs = _parse_cutoffs(args.cutoffs)
-    if args.adapter == "v2":
+    if args.ensemble_v2:
+        df = run_p4_ensemble_v2(
+            panel_version=args.panel_version,
+            cache_dir=args.cache_dir,
+            cutoffs=cutoffs,
+            output_dir=args.output_dir,
+            max_series=args.max_series,
+        )
+    elif args.adapter == "v2":
         df = run_p2_adapter_v2(
             panel_version=args.panel_version,
             cache_dir=args.cache_dir,
