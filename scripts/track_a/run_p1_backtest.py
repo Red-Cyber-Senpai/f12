@@ -119,6 +119,16 @@ def run_p1_backtest(
     return summary_df
 
 
+def _parse_cutoffs(cutoffs_arg: str | None) -> list[date] | None:
+    if cutoffs_arg is None:
+        return None
+    if cutoffs_arg.strip().lower() == "ext":
+        from src.contracts.panel import BACKTEST_CUTOFFS_EXT
+
+        return list(BACKTEST_CUTOFFS_EXT)
+    return [date.fromisoformat(c.strip()) for c in cutoffs_arg.split(",") if c.strip()]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run Phase 1 rolling-origin backtests.")
     parser.add_argument(
@@ -152,11 +162,7 @@ def main() -> None:
     args = parser.parse_args()
 
     models = [m.strip() for m in args.models.split(",") if m.strip()]
-    cutoffs = (
-        [date.fromisoformat(c.strip()) for c in args.cutoffs.split(",") if c.strip()]
-        if args.cutoffs
-        else None
-    )
+    cutoffs = _parse_cutoffs(args.cutoffs)
     df = run_p1_backtest(
         models=models,
         panel_version=args.panel_version,
