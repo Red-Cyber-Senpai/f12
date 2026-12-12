@@ -108,6 +108,7 @@ def build_c1_panel(
     *,
     chunksize: int = 2_000_000,
     panel_version: str = "v1",
+    with_signals: bool = True,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Build and validate a C1 panel DataFrame and its metadata from raw Favorita CSVs."""
     train_path = raw_dir / "train.csv"
@@ -215,9 +216,51 @@ def build_c1_panel(
         panel.loc[panel["date"].isin(nat_dates), "is_workday"] = np.int8(0)
         panel.loc[panel["date"].isin(work_dates), "is_workday"] = np.int8(1)
 
-    # External signal placeholders (populated in B1.2/B1.3)
+    # External signal enrichment (B1.2 weather, B1.3 trends) or float32 placeholders
+    signals_meta: dict[str, Any] = {}
     for col in ("temp_max_c", "precip_mm", "search_index"):
         panel[col] = np.float32(np.nan)
+
+    if with_signals:
+        weather_uri = "f12://signals/weather/daily.parquet"
+        try:
+            has_weather = storage.exists(weather_uri)
+        except RuntimeError:
+            has_weather = False
+        if has_weather:
+            w_df = pd.read_parquet(storage.resolve(weather_uri))
+            w_df["date"] = pd.to_datetime(w_df["date"]).dt.date
+            w_df = w_df.drop_duplicates(subset=["city", "date"], keep="last")
+            panel = panel.drop(columns=["temp_max_c", "precip_mm"]).merge(
+                w_df[["city", "date", "temp_max_c", "precip_mm"]],
+                on=["city", "date"],
+                how="left",
+            )
+            cov = float(panel["temp_max_c"].notna().mean() * 100.0)
+            signals_meta["weather"] = {
+                "coverage_pct": round(cov, 2),
+                "last_date": str(w_df["date"].max()) if not w_df.empty else None,
+            }
+
+        trends_uri = "f12://signals/trends/daily.parquet"
+        try:
+            has_trends = storage.exists(trends_uri)
+        except RuntimeError:
+            has_trends = False
+        if has_trends:
+            t_df = pd.read_parquet(storage.resolve(trends_uri))
+            t_df["date"] = pd.to_datetime(t_df["date"]).dt.date
+            t_df = t_df.drop_duplicates(subset=["family", "date"], keep="last")
+            panel = panel.drop(columns=["search_index"]).merge(
+                t_df[["family", "date", "search_index"]],
+                on=["family", "date"],
+                how="left",
+            )
+            cov = float(panel["search_index"].notna().mean() * 100.0)
+            signals_meta["search_trends"] = {
+                "coverage_pct": round(cov, 2),
+                "last_date": str(t_df["date"].max()) if not t_df.empty else None,
+            }
 
     # Enforce exact C1 dtypes
     panel["store_nbr"] = panel["store_nbr"].astype("int16")
@@ -249,7 +292,7 @@ def build_c1_panel(
             "sales": {"dtype": "float32", "kind": "target", "source": "favorita"},
             "oil_price": {"dtype": "float32", "kind": "past_observed", "source": "macro_oil"},
         },
-        "signals": {},
+        "signals": signals_meta,
     }
     validate_panel(panel, meta=meta)
     return panel, meta
