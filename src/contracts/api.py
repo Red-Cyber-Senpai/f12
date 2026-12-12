@@ -14,6 +14,7 @@ class HealthResponse(BaseModel):
     storage_ok: bool
     champion: str | None = None
     latest_run_id: str | None = None
+    pipeline: dict[str, Any] | None = None
 
 
 class SeriesItem(BaseModel):
@@ -64,6 +65,7 @@ class ExplainResponse(BaseModel):
     prediction: float
     contributions: list[ContributionItem]
     by_source: list[SourceContribution]
+    saliency: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class GlobalExplainFeature(BaseModel):
@@ -98,3 +100,51 @@ class AdaptationJobCreated(BaseModel):
 class AdaptationJobStatus(BaseModel):
     status: str
     decision: dict[str, Any] | None = None
+
+
+class MonitoringErrorsResponse(BaseModel):
+    as_of: str
+    n_rows: int
+    mean_wql: float
+    mean_ae: float
+    coverage_80: float
+    wape: float | None = None
+    smape: float | None = None
+
+
+class SeriesErrorItem(BaseModel):
+    series_id: str
+    wql: float
+    mae: float
+    coverage_80: float
+    wape: float | None = None
+    smape: float | None = None
+
+
+class InventoryRecommendationItem(BaseModel):
+    series_id: str
+    reorder_point: float
+    safety_stock: float
+    order_qty: float
+
+
+class InventoryRecommendationsResponse(BaseModel):
+    run_id: str
+    items: list[InventoryRecommendationItem]
+
+
+class InventorySummaryResponse(BaseModel):
+    n_series: int
+    total_recommended_order: float
+    avg_safety_stock: float
+
+
+class AdaptationEventItem(BaseModel):
+    decision_id: str
+    as_of: str
+    strategy: str
+    promoted: bool
+    reason: str
+    tier: int | None = None
+    action: str | None = None
+    rollback_of: str | None = None

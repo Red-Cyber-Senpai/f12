@@ -26,6 +26,7 @@ from src.contracts.forecasting import (
     validate_latest_pointer,
 )
 from src.contracts.panel import validate_panel
+from src.contracts.pipeline import validate_pipeline_manifest
 from src.contracts.registry import Registry, validate_registry
 
 
@@ -101,3 +102,7 @@ def test_artifact_contracts_c1_to_c7() -> None:
         ]
         for ln in lines:
             validate_adaptation_decision(AdaptationDecision.from_dict(json.loads(ln)))
+
+    # D6 Pipeline manifest
+    if storage.exists("f12://monitoring/pipeline/last_run.json"):
+        validate_pipeline_manifest(storage.read_json("f12://monitoring/pipeline/last_run.json"))

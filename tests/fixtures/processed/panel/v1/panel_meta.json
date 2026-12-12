@@ -22,7 +22,16 @@
       "coverage_pct": 100.0,
       "last_date": "2017-08-15",
       "lag_days": 0
+    },
+    "search_trends": {
+      "coverage_pct": 100.0,
+      "last_date": "2017-08-15",
+      "lag_days": 7,
+      "families_covered": 3,
+      "families_total": 3
     }
   },
-  "sha256": "f8aeebd88cd964969a4cdb87c2d301416c39ccaf60192f7086942eed6b99cbb5"
+  "weather_fc_method": "persistence_noise",
+  "weather_fc_seed": 42,
+  "sha256": "4b98cb0f4e4cbda03a3638de82c500c0f728e33f7dc418b1b20580e52262ef2c"
 }

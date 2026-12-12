@@ -31,9 +31,13 @@ class ModelRecord:
     parent_version: str | None = None
     metrics: dict[str, Any] = field(default_factory=dict)
     notes: str = ""
+    config_hash: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        out = asdict(self)
+        if self.config_hash is None:
+            out.pop("config_hash", None)
+        return out
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "ModelRecord":
@@ -50,6 +54,7 @@ class ModelRecord:
                 metrics=dict(data.get("metrics", {})),
                 created_at=str(data["created_at"]),
                 notes=str(data.get("notes", "")),
+                config_hash=data.get("config_hash"),
             )
         except KeyError as exc:
             raise ContractError(f"Missing field in ModelRecord: {exc}") from exc

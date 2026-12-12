@@ -78,6 +78,20 @@ BACKTEST_CUTOFFS: list[date] = [
     date(2017, 5, 23),
     date(2017, 6, 20),
 ]
+BACKTEST_CUTOFFS_EXT: list[date] = [
+    date(2016, 8, 16),
+    date(2016, 9, 13),
+    date(2016, 10, 11),
+    date(2016, 11, 8),
+    date(2016, 12, 6),
+    date(2017, 1, 3),
+    date(2017, 1, 31),
+    date(2017, 2, 28),
+    date(2017, 3, 28),
+    date(2017, 4, 25),
+    date(2017, 5, 23),
+    date(2017, 6, 20),
+]
 HOLDOUT_CUTOFF: date = date(2017, 7, 18)
 REPLAY_START: date = date(2015, 7, 1)
 REPLAY_END: date = date(2017, 7, 18)
@@ -137,6 +151,16 @@ def validate_panel(df: pd.DataFrame, *, meta: dict[str, Any] | None = None) -> N
     for col in _FLOAT_COLS:
         if not pd.api.types.is_float_dtype(df[col].dtype):
             raise ContractError(f"Column '{col}' must be float dtype, got {df[col].dtype}.")
+
+    for col in ("temp_max_c_fc", "precip_mm_fc"):
+        if col in df.columns and not pd.api.types.is_float_dtype(df[col].dtype):
+            raise ContractError(f"Column '{col}' must be float dtype, got {df[col].dtype}.")
+    if "search_trends_missing" in df.columns and not pd.api.types.is_integer_dtype(
+        df["search_trends_missing"].dtype
+    ):
+        raise ContractError(
+            f"Column 'search_trends_missing' must be integer dtype, got {df['search_trends_missing'].dtype}."
+        )
 
     if df[TARGET_COL].isna().any():
         raise ContractError("Target column 'sales' must not contain nulls.")

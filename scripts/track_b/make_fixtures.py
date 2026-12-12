@@ -31,6 +31,7 @@ from src.contracts.forecasting import (
     validate_latest_pointer,
 )
 from src.contracts.panel import HOLDOUT_CUTOFF, validate_panel
+from src.contracts.pipeline import PipelineManifest, PipelineStage, validate_pipeline_manifest
 from src.contracts.registry import ModelRecord, Registry, validate_registry
 
 FIXTURES_ROOT = Path(__file__).resolve().parents[2] / "tests" / "fixtures"
@@ -87,7 +88,10 @@ def _build_panel(rng: np.random.Generator) -> pd.DataFrame:
                         "transactions": np.float32(1000.0 + 100.0 * store_nbr + weekly * 5.0),
                         "temp_max_c": np.float32(21.0 + 2.0 * np.cos(d_idx / 60.0)),
                         "precip_mm": np.float32(max(0.0, rng.normal(1.0, 1.5))),
+                        "temp_max_c_fc": np.float32(21.0 + 2.0 * np.cos(d_idx / 60.0)),
+                        "precip_mm_fc": np.float32(max(0.0, rng.normal(1.0, 1.5))),
                         "search_index": np.float32(50.0 + 10.0 * promo),
+                        "search_trends_missing": np.int8(0),
                         "is_closed": np.int8(is_closed),
                     }
                 )
@@ -101,6 +105,7 @@ def _build_panel(rng: np.random.Generator) -> pd.DataFrame:
         "is_workday",
         "is_payday",
         "event_flag",
+        "search_trends_missing",
         "is_closed",
     ]
     float32_cols = [
@@ -109,6 +114,8 @@ def _build_panel(rng: np.random.Generator) -> pd.DataFrame:
         "transactions",
         "temp_max_c",
         "precip_mm",
+        "temp_max_c_fc",
+        "precip_mm_fc",
         "search_index",
     ]
     for c in int16_cols:
@@ -144,8 +151,17 @@ def main() -> None:
             "oil_price": {"dtype": "float32", "kind": "past_observed", "source": "macro_oil"},
         },
         "signals": {
-            "weather": {"coverage_pct": 100.0, "last_date": "2017-08-15", "lag_days": 0}
+            "weather": {"coverage_pct": 100.0, "last_date": "2017-08-15", "lag_days": 0},
+            "search_trends": {
+                "coverage_pct": 100.0,
+                "last_date": "2017-08-15",
+                "lag_days": 7,
+                "families_covered": 3,
+                "families_total": 3,
+            },
         },
+        "weather_fc_method": "persistence_noise",
+        "weather_fc_seed": 42,
         "sha256": sha,
     }
     (panel_dir / "panel_meta.json").write_text(json.dumps(panel_meta, indent=2), encoding="utf-8")
@@ -237,12 +253,17 @@ def main() -> None:
         json.dumps(latest.to_dict(), indent=2), encoding="utf-8"
     )
 
-    # 4. C5 Errors
+    # 4. C5 Errors (v2)
     err_dir = FIXTURES_ROOT / "monitoring" / "errors"
     err_dir.mkdir(parents=True, exist_ok=True)
     errors = f_full.copy()
     errors["ae"] = np.abs(errors["y"] - errors["q50"]).astype("float32")
     errors["wql"] = (errors["ae"] / np.maximum(errors["y"], 1.0) * 0.1).astype("float32")
+    errors["abs_y"] = np.abs(errors["y"]).astype("float32")
+    errors["pinball_mean"] = (errors["ae"] * 0.5).astype("float32")
+    errors["smape_term"] = (
+        2.0 * errors["ae"] / np.maximum(np.abs(errors["y"]) + np.abs(errors["q50"]), 1e-6)
+    ).astype("float32")
     errors["covered_80"] = (errors["y"] >= errors["q10"]) & (errors["y"] <= errors["q90"])
     validate_errors_frame(errors)
     errors.to_parquet(err_dir / f"{HOLDOUT_CUTOFF.isoformat()}.parquet", index=False)
@@ -266,6 +287,8 @@ def main() -> None:
         share_series_drifting=0.17,
         trigger=True,
         trigger_reason="share_series_drifting>0.10",
+        shock_class="persistent",
+        persistence_windows=2,
     )
     validate_drift_report(drift_report)
     (drift_dir / "2016-04-24.json").write_text(
@@ -287,10 +310,32 @@ def main() -> None:
         reason="wql improved with coverage in band",
         dry_run=False,
         duration_s=12.5,
+        tier=2,
+        action="adapter_refit",
+        rollback_of=None,
+        post_promotion_check={"windows": 2, "shadow_wql_delta": -0.03, "rolled_back": False},
     )
     validate_adaptation_decision(decision)
     (reg_dir / "decisions.jsonl").write_text(
         json.dumps(decision.to_dict()) + "\n", encoding="utf-8"
+    )
+
+    # D6 Pipeline manifest
+    pipe_dir = FIXTURES_ROOT / "monitoring" / "pipeline"
+    pipe_dir.mkdir(parents=True, exist_ok=True)
+    manifest = PipelineManifest(
+        run_id=RUN_ID,
+        started_at="2017-07-18T00:00:00Z",
+        finished_at="2017-07-18T00:05:00Z",
+        ok=True,
+        stages=[
+            PipelineStage(name="panel_build", status="ok", returncode=0, duration_s=12.0, retries=0),
+            PipelineStage(name="batch_forecast", status="ok", returncode=0, duration_s=45.0, retries=0),
+        ],
+    )
+    validate_pipeline_manifest(manifest)
+    (pipe_dir / "last_run.json").write_text(
+        json.dumps(manifest.to_dict(), indent=2), encoding="utf-8"
     )
 
     # 6. C7 Explanations
@@ -316,6 +361,7 @@ def main() -> None:
                 "contribution": c1,
                 "signal_source": "lag_history",
                 "base_value": base_val,
+                "kind": "additive",
             }
         )
         exp_rows.append(
@@ -331,8 +377,27 @@ def main() -> None:
                 "contribution": c2,
                 "signal_source": "promotion",
                 "base_value": base_val,
+                "kind": "additive",
             }
         )
+    for sid in series_ids:
+        for wk in range(1, 9):
+            exp_rows.append(
+                {
+                    "series_id": sid,
+                    "cutoff": HOLDOUT_CUTOFF,
+                    "date": HOLDOUT_CUTOFF + timedelta(days=1),
+                    "horizon_step": np.int16(0),
+                    "model_version": MODEL_VERSION,
+                    "component": "foundation_model",
+                    "feature": f"context_week_-{wk}",
+                    "feature_value": np.float32(0.0),
+                    "contribution": np.float32(0.1 * wk),
+                    "signal_source": "foundation_model",
+                    "base_value": np.float32(0.0),
+                    "kind": "saliency",
+                }
+            )
     local_exp = pd.DataFrame(exp_rows)
     validate_local_explanations(local_exp, forecasts=forecasts)
     local_exp.to_parquet(exp_dir / "local.parquet", index=False)
@@ -349,6 +414,8 @@ def main() -> None:
             {"signal_source": "lag_history", "share": 0.6},
             {"signal_source": "promotion", "share": 0.4},
         ],
+        "attribution_space": "unit",
+        "saliency_by_context_week": [0.1 * k for k in range(1, 9)],
     }
     validate_global_explanations(global_exp)
     (exp_dir / "global.json").write_text(json.dumps(global_exp, indent=2), encoding="utf-8")

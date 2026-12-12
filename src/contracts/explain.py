@@ -26,7 +26,9 @@ except ImportError:
         "foundation_model",
     )
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+SUPPORTED_SCHEMA_VERSIONS: tuple[int, ...] = (1, 2)
+EXPLANATION_KINDS: tuple[str, ...] = ("additive", "saliency")
 
 EXPLANATION_COMPONENTS: tuple[str, ...] = (
     "foundation_model",
@@ -87,7 +89,12 @@ def validate_local_explanations(
             )
 
     steps = df["horizon_step"]
-    if ((steps < 1) | (steps > HORIZON)).any():
+    if "kind" in df.columns:
+        non_sal = steps[df["kind"] != "saliency"]
+        sal = steps[df["kind"] == "saliency"]
+        if ((non_sal < 1) | (non_sal > HORIZON)).any() or ((sal < 0) | (sal > HORIZON)).any():
+            raise ContractError(f"horizon_step must be within [1, {HORIZON}] (0 allowed for saliency)")
+    elif ((steps < 1) | (steps > HORIZON)).any():
         raise ContractError(f"horizon_step must be within [1, {HORIZON}]")
 
     invalid_components = set(df["component"].unique()) - set(EXPLANATION_COMPONENTS)
@@ -102,15 +109,24 @@ def validate_local_explanations(
             f"Invalid signal_source values: {sorted(invalid_sources)}"
         )
 
-    base_nunique = df.groupby(["series_id", "date"], sort=False)["base_value"].nunique()
-    if (base_nunique > 1).any():
-        raise ContractError(
-            "base_value must be identical across all rows of each (series_id, date)"
-        )
+    if "kind" in df.columns:
+        bad_kinds = set(df["kind"].dropna().astype(str).unique()) - set(EXPLANATION_KINDS)
+        if bad_kinds:
+            raise ContractError(f"Unsupported explanation kind(s): {sorted(bad_kinds)}")
+        additive_df = df[df["kind"] == "additive"]
+    else:
+        additive_df = df
 
-    if forecasts is not None:
+    if not additive_df.empty:
+        base_nunique = additive_df.groupby(["series_id", "date"], sort=False)["base_value"].nunique()
+        if (base_nunique > 1).any():
+            raise ContractError(
+                "base_value must be identical across all rows of each (series_id, date)"
+            )
+
+    if forecasts is not None and not additive_df.empty:
         agg = (
-            df.groupby(["series_id", "date"], as_index=False)
+            additive_df.groupby(["series_id", "date"], as_index=False)
             .agg(base_value=("base_value", "first"), contrib_sum=("contribution", "sum"))
         )
         agg["reconstructed_q50"] = agg["base_value"] + agg["contrib_sum"]
@@ -143,15 +159,27 @@ class GlobalExplanation:
     method: str
     by_feature: list[dict[str, Any]] = field(default_factory=list)
     by_source: list[dict[str, Any]] = field(default_factory=list)
+    attribution_space: str = "unit"
+    saliency_by_context_week: list[float] | dict[str, float] | None = None
     schema_version: int = SCHEMA_VERSION
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        out: dict[str, Any] = {
+            "schema_version": self.schema_version,
+            "model_version": self.model_version,
+            "method": self.method,
+            "by_feature": self.by_feature,
+            "by_source": self.by_source,
+        }
+        if self.schema_version >= 2 or self.attribution_space != "unit" or self.saliency_by_context_week is not None:
+            out["attribution_space"] = self.attribution_space
+            out["saliency_by_context_week"] = self.saliency_by_context_week
+        return out
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "GlobalExplanation":
         schema_version = data.get("schema_version", SCHEMA_VERSION)
-        if schema_version != SCHEMA_VERSION:
+        if schema_version not in SUPPORTED_SCHEMA_VERSIONS:
             raise ContractError(
                 f"Unsupported GlobalExplanation schema_version: {schema_version}"
             )
@@ -162,6 +190,8 @@ class GlobalExplanation:
                 method=str(data["method"]),
                 by_feature=list(data.get("by_feature", [])),
                 by_source=list(data.get("by_source", [])),
+                attribution_space=str(data.get("attribution_space", "unit")),
+                saliency_by_context_week=data.get("saliency_by_context_week"),
             )
         except (KeyError, TypeError, ValueError) as exc:
             raise ContractError(f"Invalid GlobalExplanation: {exc}") from exc
@@ -180,7 +210,7 @@ def validate_global_explanations(data: GlobalExplanation | dict[str, Any]) -> No
             f"Expected GlobalExplanation or dict, got {type(data).__name__}"
         )
 
-    if payload.get("schema_version") != SCHEMA_VERSION:
+    if payload.get("schema_version") not in SUPPORTED_SCHEMA_VERSIONS:
         raise ContractError(
             f"Unsupported GlobalExplanation schema_version: {payload.get('schema_version')}"
         )
