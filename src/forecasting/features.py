@@ -89,6 +89,27 @@ def get_feature_signal_sources(columns: Sequence[str]) -> dict[str, str]:
     return {col: FEATURE_SIGNAL_SOURCE[col] for col in columns if col in FEATURE_SIGNAL_SOURCE}
 
 
+def mask_panel_for_inference(
+    panel: pd.DataFrame,
+    cutoff: date,
+    horizon: int = HORIZON,
+) -> pd.DataFrame:
+    """Mask target and past_observed columns for (cutoff, cutoff + horizon] while preserving known_future."""
+    cutoff_ts = pd.Timestamp(cutoff)
+    end_ts = cutoff_ts + pd.Timedelta(days=horizon)
+
+    work = panel.copy()
+    date_ts = pd.to_datetime(work["date"])
+    work = work[date_ts <= end_ts].copy()
+    future_mask = pd.to_datetime(work["date"]) > cutoff_ts
+
+    for col in (TARGET_COL, "unit_sales", *PAST_OBSERVED_COLS):
+        if col in work.columns:
+            work.loc[future_mask, col] = np.nan
+
+    return work.reset_index(drop=True)
+
+
 def build_direct_features(
     panel: pd.DataFrame,
     cutoff: date,
@@ -202,4 +223,5 @@ __all__ = [
     "ROLLING_WINDOWS",
     "build_direct_features",
     "get_feature_signal_sources",
+    "mask_panel_for_inference",
 ]

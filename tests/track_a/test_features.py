@@ -15,6 +15,7 @@ from src.forecasting.features import (
     STATIC_COLS,
     build_direct_features,
     get_feature_signal_sources,
+    mask_panel_for_inference,
 )
 
 
@@ -113,3 +114,23 @@ def test_build_direct_features_uses_known_future_at_target_date() -> None:
     feats = build_direct_features(modified, cutoff=cutoff, horizon=28)
     step3 = feats[feats["horizon_step"] == 3]
     assert (step3["onpromotion"] == 42).all()
+
+
+def test_mask_panel_for_inference() -> None:
+    panel = _make_c1_panel(n_series=2, n_days=400)
+    cutoff = date(2017, 1, 5)
+    horizon = 28
+    masked = mask_panel_for_inference(panel, cutoff=cutoff, horizon=horizon)
+
+    m_dates = pd.to_datetime(masked["date"]).dt.date
+    assert m_dates.max() <= cutoff + timedelta(days=horizon)
+
+    pre = masked[m_dates <= cutoff]
+    post = masked[m_dates > cutoff]
+    assert pre["sales"].notna().all()
+    assert post["sales"].isna().all()
+    for col in PAST_OBSERVED_COLS:
+        assert pre[col].notna().all()
+        assert post[col].isna().all()
+    for col in KNOWN_FUTURE_COLS:
+        assert post[col].notna().all()

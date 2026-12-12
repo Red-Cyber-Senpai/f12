@@ -37,10 +37,12 @@ class CovariateResidualAdapter(BaseForecaster):
         self.horizon = horizon
         self.dropped_signal_sources = tuple(dropped_signal_sources or ())
         self.lgbm_params: dict[str, Any] = {
-            "n_estimators": 100,
-            "learning_rate": 0.05,
+            "objective": "regression_l1",
+            "n_estimators": 150,
+            "learning_rate": 0.03,
             "num_leaves": 31,
-            "min_child_samples": 10,
+            "min_child_samples": 50,
+            "reg_lambda": 10.0,
             "subsample": 0.8,
             "colsample_bytree": 0.8,
             "random_state": 42,
