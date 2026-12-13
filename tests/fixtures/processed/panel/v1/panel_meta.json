@@ -33,5 +33,5 @@
   },
   "weather_fc_method": "persistence_noise",
   "weather_fc_seed": 42,
-  "sha256": "4b98cb0f4e4cbda03a3638de82c500c0f728e33f7dc418b1b20580e52262ef2c"
+  "sha256": "320d5ad069ea17221582a17b9f2708207e74def0325090335c73c4893e223c8d"
 }

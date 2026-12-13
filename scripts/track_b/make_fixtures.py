@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 
 from src.contracts import HORIZON
+from src.contracts.dataset import get_spec
 from src.contracts.panel import SCHEMA_VERSION
 from src.contracts.adaptation import (
     AdaptationDecision,
@@ -93,6 +94,12 @@ def _build_panel(rng: np.random.Generator) -> pd.DataFrame:
                         "search_index": np.float32(50.0 + 10.0 * promo),
                         "search_trends_missing": np.int8(0),
                         "is_closed": np.int8(is_closed),
+                        "is_closed_future": np.int8(is_closed),
+                        "days_to_holiday": np.int16(10),
+                        "days_since_holiday": np.int16(10),
+                        "holiday_window": np.int8(is_closed),
+                        "is_dec24": np.int8(ts.month == 12 and ts.day == 24),
+                        "is_dec31": np.int8(ts.month == 12 and ts.day == 31),
                     }
                 )
     df = pd.DataFrame(rows)
@@ -107,7 +114,13 @@ def _build_panel(rng: np.random.Generator) -> pd.DataFrame:
         "event_flag",
         "search_trends_missing",
         "is_closed",
+        "is_closed_future",
+        "holiday_window",
+        "is_dec24",
+        "is_dec31",
     ]
+    for c in ("days_to_holiday", "days_since_holiday"):
+        df[c] = df[c].astype("int16")
     float32_cols = [
         "sales",
         "oil_price",
@@ -265,6 +278,8 @@ def main() -> None:
         2.0 * errors["ae"] / np.maximum(np.abs(errors["y"]) + np.abs(errors["q50"]), 1e-6)
     ).astype("float32")
     errors["covered_80"] = (errors["y"] >= errors["q10"]) & (errors["y"] <= errors["q90"])
+    errors["dataset_id"] = "favorita"
+    errors["weight"] = np.float32(1.0)
     validate_errors_frame(errors)
     errors.to_parquet(err_dir / f"{HOLDOUT_CUTOFF.isoformat()}.parquet", index=False)
 
@@ -419,6 +434,48 @@ def main() -> None:
     }
     validate_global_explanations(global_exp)
     (exp_dir / "global.json").write_text(json.dumps(global_exp, indent=2), encoding="utf-8")
+
+    # 7. Tiny weekly Walmart fixture (D1/D2)
+    w_dir = FIXTURES_ROOT / "processed" / "panel" / "walmart" / "v1"
+    w_dir.mkdir(parents=True, exist_ok=True)
+    w_dates = pd.date_range(end="2012-10-26", periods=70, freq="W-FRI")
+    w_rows = []
+    for dept in (1, 2, 3):
+        sid = f"1__{dept}"
+        for idx_w, ts in enumerate(w_dates):
+            w_rows.append(
+                {
+                    "series_id": sid,
+                    "date": ts.date(),
+                    "store_nbr": np.int16(1),
+                    "dept": np.int16(dept),
+                    "store_type": "A",
+                    "size": np.int32(151315),
+                    "sales": np.float32(15000.0 + 500.0 * dept + 100.0 * np.sin(idx_w)),
+                    "is_holiday": np.int8(1 if idx_w % 13 == 0 else 0),
+                    "markdown1": np.float32(0.0),
+                    "markdown2": np.float32(0.0),
+                    "markdown3": np.float32(0.0),
+                    "markdown4": np.float32(0.0),
+                    "markdown5": np.float32(0.0),
+                    "temperature": np.float32(65.0),
+                    "fuel_price": np.float32(3.5),
+                    "cpi": np.float32(211.0),
+                    "unemployment": np.float32(7.5),
+                    "weight": np.float32(5.0 if idx_w % 13 == 0 else 1.0),
+                }
+            )
+    w_panel = pd.DataFrame(w_rows)
+    w_spec = get_spec("walmart")
+    w_meta = {
+        "schema_version": SCHEMA_VERSION,
+        "dataset_id": "walmart",
+        "panel_version": "v1",
+        "n_series": 3,
+    }
+    validate_panel(w_panel, meta=w_meta, spec=w_spec)
+    w_panel.to_parquet(w_dir / "panel.parquet", index=False)
+    (w_dir / "panel_meta.json").write_text(json.dumps(w_meta, indent=2), encoding="utf-8")
 
     total_bytes = sum(p.stat().st_size for p in FIXTURES_ROOT.rglob("*") if p.is_file())
     print(f"Generated offline fixtures under {FIXTURES_ROOT} ({total_bytes / 1024:.1f} KB)")

@@ -13,6 +13,8 @@ SIGNAL_SOURCES: tuple[str, ...] = (
     "calendar",
     "promotion",
     "macro_oil",
+    "macro_econ",
+    "markdown",
     "store_traffic",
     "weather",
     "search_trends",

@@ -148,3 +148,43 @@ class AdaptationEventItem(BaseModel):
     tier: int | None = None
     action: str | None = None
     rollback_of: str | None = None
+
+
+class DatasetSpecItem(BaseModel):
+    dataset_id: str
+    freq: str
+    horizon: int
+    season_length: int
+    holdout_cutoff: str
+
+
+class DatasetsResponse(BaseModel):
+    datasets: list[DatasetSpecItem]
+
+
+class TierErrorItem(BaseModel):
+    tier: str
+    n_series: int
+    wql: float
+    wape: float
+    smape: float
+    coverage_80: float
+
+
+class MonitoringErrorsByTierResponse(BaseModel):
+    dataset_id: str = "favorita"
+    as_of: str
+    tiers: list[TierErrorItem]
+
+
+class LevelErrorItem(BaseModel):
+    level: str
+    wql: float
+    wape: float
+    coverage_80: float
+
+
+class MonitoringErrorsByLevelResponse(BaseModel):
+    dataset_id: str = "favorita"
+    as_of: str
+    levels: list[LevelErrorItem]
