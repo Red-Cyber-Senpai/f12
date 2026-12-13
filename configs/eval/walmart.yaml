@@ -1,0 +1,39 @@
+dataset_id: walmart
+freq: W-FRI
+horizon: 13
+season_length: 52
+holiday_weight: 5.0
+non_holiday_weight: 1.0
+min_context_weeks: 52
+backtest_cutoffs:
+  - "2012-02-10"
+  - "2012-03-09"
+  - "2012-04-06"
+  - "2012-05-04"
+  - "2012-06-01"
+  - "2012-06-29"
+holdout_cutoff: "2012-07-27"
+primary_metrics:
+  - wmae
+  - wql
+  - wape
+  - mase
+  - coverage_80
+signals:
+  known_future:
+    - is_holiday
+    - markdown1
+    - markdown2
+    - markdown3
+    - markdown4
+    - markdown5
+  past_observed:
+    - temperature
+    - fuel_price
+    - cpi
+    - unemployment
+  static:
+    - store_nbr
+    - dept
+    - store_type
+    - size
