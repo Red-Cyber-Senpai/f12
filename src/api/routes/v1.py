@@ -7,7 +7,9 @@ from urllib.parse import unquote
 
 from fastapi import APIRouter, HTTPException, Query
 
+from src.contracts import ContractError
 from src.contracts.api import (
+    DatasetsResponse,
     ExplainResponse,
     ForecastResponse,
     GlobalExplainResponse,
@@ -21,8 +23,17 @@ from src.api.services import storage_reader
 router = APIRouter(prefix="/api/v1", tags=["v1"])
 
 
+@router.get("/datasets", response_model=DatasetsResponse)
+def datasets() -> DatasetsResponse:
+    return storage_reader.get_datasets()
+
+
 @router.get("/health", response_model=HealthResponse)
-def health() -> HealthResponse:
+def health(dataset: str = Query(default="favorita")) -> HealthResponse:
+    try:
+        storage_reader.get_spec(dataset)
+    except ContractError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     return storage_reader.get_health()
 
 
@@ -30,10 +41,11 @@ def health() -> HealthResponse:
 def series(
     store_nbr: int | None = Query(default=None),
     family: str | None = Query(default=None),
+    dataset: str = Query(default="favorita"),
 ) -> list[SeriesItem]:
     try:
-        return storage_reader.list_series(store_nbr=store_nbr, family=family)
-    except FileNotFoundError as exc:
+        return storage_reader.list_series(store_nbr=store_nbr, family=family, dataset=dataset)
+    except (FileNotFoundError, ContractError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
@@ -42,22 +54,24 @@ def forecast(
     series_id: str,
     run_id: str = Query(default="latest"),
     history_days: int = Query(default=90, ge=0, le=3650),
+    dataset: str = Query(default="favorita"),
 ) -> ForecastResponse:
     try:
         return storage_reader.get_forecast(
             series_id=unquote(series_id),
             run_id=run_id,
             history_days=history_days,
+            dataset=dataset,
         )
-    except (FileNotFoundError, KeyError) as exc:
+    except (FileNotFoundError, KeyError, ContractError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.get("/explain/global", response_model=GlobalExplainResponse)
-def explain_global() -> GlobalExplainResponse:
+def explain_global(dataset: str = Query(default="favorita")) -> GlobalExplainResponse:
     try:
-        return storage_reader.get_global_explain()
-    except FileNotFoundError as exc:
+        return storage_reader.get_global_explain(dataset=dataset)
+    except (FileNotFoundError, ContractError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
@@ -65,10 +79,15 @@ def explain_global() -> GlobalExplainResponse:
 def explain_local(
     series_id: str,
     date: str | None = Query(default=None),
+    dataset: str = Query(default="favorita"),
 ) -> ExplainResponse:
     try:
-        return storage_reader.get_local_explain(series_id=unquote(series_id), target_date=date)
-    except (FileNotFoundError, KeyError) as exc:
+        return storage_reader.get_local_explain(
+            series_id=unquote(series_id),
+            target_date=date,
+            dataset=dataset,
+        )
+    except (FileNotFoundError, KeyError, ContractError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
@@ -150,10 +169,13 @@ def monitoring_series_error(
 
 
 @router.get("/monitoring/errors")
-def monitoring_errors(as_of: str | None = Query(default=None)) -> dict[str, Any]:
+def monitoring_errors(
+    as_of: str | None = Query(default=None),
+    dataset: str = Query(default="favorita"),
+) -> dict[str, Any]:
     try:
-        return storage_reader.get_error_summary(as_of=as_of)
-    except FileNotFoundError as exc:
+        return storage_reader.get_error_summary(as_of=as_of, dataset=dataset)
+    except (FileNotFoundError, ContractError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 

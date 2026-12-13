@@ -110,7 +110,7 @@ def test_series_id_with_slash_routes(
     monkeypatch.setattr(
         storage_reader,
         "get_forecast",
-        lambda series_id, run_id="latest", history_days=90: ForecastResponse(
+        lambda series_id, run_id="latest", history_days=90, dataset="favorita": ForecastResponse(
             series_id=series_id,
             model_version="ens-1",
             cutoff="2017-07-18",
@@ -121,7 +121,7 @@ def test_series_id_with_slash_routes(
     monkeypatch.setattr(
         storage_reader,
         "get_local_explain",
-        lambda series_id, target_date=None: ExplainResponse(
+        lambda series_id, target_date=None, dataset="favorita": ExplainResponse(
             series_id=series_id,
             date="2017-07-19",
             model_version="ens-1",

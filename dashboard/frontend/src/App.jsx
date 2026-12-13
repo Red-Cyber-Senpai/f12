@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { getHealth, getSeries } from "./api/client";
+import { getDatasets, getHealth, getSeries } from "./api/client";
+import DatasetSelector from "./components/DatasetSelector";
 import ExplainabilityPage from "./pages/ExplainabilityPage";
 import ForecastExplorer from "./pages/ForecastExplorer";
 import InventoryPage from "./pages/InventoryPage";
@@ -18,19 +19,30 @@ const TABS = [
 
 export default function App() {
   const [activeTab, setActiveTab] = useState("forecast");
+  const [datasets, setDatasets] = useState([]);
+  const [dataset, setDataset] = useState("favorita");
   const [health, setHealth] = useState(null);
   const [seriesList, setSeriesList] = useState([]);
   const [selectedSeries, setSelectedSeries] = useState("");
 
   useEffect(() => {
-    getHealth().then(setHealth).catch(() => setHealth({ status: "offline", storage_ok: false }));
-    getSeries()
+    getDatasets()
+      .then((res) => setDatasets(res.datasets || []))
+      .catch(() => setDatasets([]));
+  }, []);
+
+  useEffect(() => {
+    getHealth(dataset).then(setHealth).catch(() => setHealth({ status: "offline", storage_ok: false }));
+    getSeries({ dataset })
       .then((items) => {
         setSeriesList(items);
-        if (items.length > 0) setSelectedSeries(items[0].series_id);
+        setSelectedSeries(items.length > 0 ? items[0].series_id : "");
       })
-      .catch(() => setSeriesList([]));
-  }, []);
+      .catch(() => {
+        setSeriesList([]);
+        setSelectedSeries("");
+      });
+  }, [dataset]);
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
@@ -45,6 +57,7 @@ export default function App() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3 text-xs">
+            <DatasetSelector datasets={datasets} dataset={dataset} onChange={setDataset} />
             <span
               className={`rounded-full px-2.5 py-1 font-medium ${
                 health?.storage_ok

@@ -17,22 +17,26 @@ async function request(path) {
   return res.json();
 }
 
-export function getHealth() {
-  return request("/api/v1/health");
+export function getDatasets() {
+  return request("/api/v1/datasets");
 }
 
-export function getSeries({ store_nbr, family } = {}) {
-  const params = new URLSearchParams();
+export function getHealth(dataset = "favorita") {
+  return request(`/api/v1/health?dataset=${encodeURIComponent(dataset)}`);
+}
+
+export function getSeries({ store_nbr, family, dataset = "favorita" } = {}) {
+  const params = new URLSearchParams({ dataset });
   if (store_nbr !== undefined && store_nbr !== "") params.set("store_nbr", String(store_nbr));
   if (family) params.set("family", family);
-  const qs = params.toString();
-  return request(`/api/v1/series${qs ? `?${qs}` : ""}`);
+  return request(`/api/v1/series?${params.toString()}`);
 }
 
-export function getForecast(seriesId, { run_id = "latest", history_days = 90 } = {}) {
+export function getForecast(seriesId, { run_id = "latest", history_days = 90, dataset = "favorita" } = {}) {
   const params = new URLSearchParams({
     run_id,
     history_days: String(history_days),
+    dataset,
   });
   return request(`/api/v1/forecast/${encodeURIComponent(seriesId)}?${params.toString()}`);
 }
