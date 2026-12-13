@@ -174,14 +174,16 @@ def compute_paired_ablation_ci(
     *,
     n_boot: int = 1000,
     seed: int = 42,
+    spec: Any | None = None,
 ) -> dict[str, Any]:
     """Compute paired (cutoff, series_id) block-bootstrap 95% CIs for dropped vs baseline."""
-    base_m = compute_metrics(baseline_df)
-    drop_m = compute_metrics(dropped_df)
+    base_m = compute_metrics(baseline_df, spec=spec)
+    drop_m = compute_metrics(dropped_df, spec=spec)
 
     delta_wql = float(drop_m["wql"] - base_m["wql"])
     delta_mae = float(drop_m["mae"] - base_m["mae"])
     delta_cov = float(drop_m["coverage_80"] - base_m["coverage_80"])
+    has_wmae = "wmae" in base_m and "wmae" in drop_m
 
     b_grp = {k: g for k, g in baseline_df.groupby(["cutoff", "series_id"], sort=True)}
     d_grp = {k: g for k, g in dropped_df.groupby(["cutoff", "series_id"], sort=True)}
@@ -194,22 +196,25 @@ def compute_paired_ablation_ci(
     boot_wql = np.empty(n_boot, dtype=np.float64)
     boot_mae = np.empty(n_boot, dtype=np.float64)
     boot_cov = np.empty(n_boot, dtype=np.float64)
+    boot_wmae = np.empty(n_boot, dtype=np.float64)
 
     for b in range(n_boot):
         idx = rng.integers(0, n_blocks, size=n_blocks)
         b_sample = pd.concat([b_grp[keys[i]] for i in idx], ignore_index=True)
         d_sample = pd.concat([d_grp[keys[i]] for i in idx], ignore_index=True)
-        bm = compute_metrics(b_sample)
-        dm = compute_metrics(d_sample)
+        bm = compute_metrics(b_sample, spec=spec)
+        dm = compute_metrics(d_sample, spec=spec)
         boot_wql[b] = dm["wql"] - bm["wql"]
         boot_mae[b] = dm["mae"] - bm["mae"]
         boot_cov[b] = dm["coverage_80"] - bm["coverage_80"]
+        if has_wmae:
+            boot_wmae[b] = dm["wmae"] - bm["wmae"]
 
     wql_lo, wql_hi = np.percentile(boot_wql, [2.5, 97.5])
     mae_lo, mae_hi = np.percentile(boot_mae, [2.5, 97.5])
     cov_lo, cov_hi = np.percentile(boot_cov, [2.5, 97.5])
 
-    return {
+    out: dict[str, Any] = {
         "baseline_wql": float(base_m["wql"]),
         "dropped_wql": float(drop_m["wql"]),
         "delta_wql": delta_wql,
@@ -223,6 +228,12 @@ def compute_paired_ablation_ci(
         "delta_coverage_80_ci_high": float(cov_hi),
         "significant": bool(wql_lo > 0.0 or wql_hi < 0.0),
     }
+    if has_wmae:
+        wmae_lo, wmae_hi = np.percentile(boot_wmae, [2.5, 97.5])
+        out["delta_wmae"] = float(drop_m["wmae"] - base_m["wmae"])
+        out["delta_wmae_ci_low"] = float(wmae_lo)
+        out["delta_wmae_ci_high"] = float(wmae_hi)
+    return out
 
 
 def run_study_ablation(
@@ -230,8 +241,11 @@ def run_study_ablation(
     *,
     n_boot: int = 1000,
     seed: int = 42,
+    dataset_id: str = "favorita",
+    spec: Any | None = None,
 ) -> pd.DataFrame:
     """Aggregate per-cutoff C5 error frames for a study and compute paired bootstrap CIs."""
+    del dataset_id
     study_root = storage.data_root() / "experiments" / "ablation" / study
     base_files = sorted((study_root / "none").glob("errors_*.parquet"))
     if not base_files:
@@ -246,7 +260,9 @@ def run_study_ablation(
         if not files:
             continue
         dropped_df = pd.concat([pd.read_parquet(p) for p in files], ignore_index=True)
-        res = compute_paired_ablation_ci(baseline_df, dropped_df, n_boot=n_boot, seed=seed)
+        res = compute_paired_ablation_ci(
+            baseline_df, dropped_df, n_boot=n_boot, seed=seed, spec=spec
+        )
         rows.append({"dropped_source": sub.name, **res})
 
     return pd.DataFrame(rows)

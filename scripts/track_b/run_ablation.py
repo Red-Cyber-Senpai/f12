@@ -10,6 +10,7 @@ import pandas as pd
 
 from src.common import storage
 from src.contracts import HORIZON
+from src.contracts.dataset import get_spec
 from src.contracts.panel import HOLDOUT_CUTOFF
 from src.evaluation.ablation import (
     publish_ablation_report,
@@ -20,6 +21,7 @@ from src.evaluation.ablation import (
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run LightGBM signal ablation study.")
+    parser.add_argument("--dataset", default="favorita", help="Dataset ID (default: favorita).")
     parser.add_argument("--study", default=None, help="Study name under f12://experiments/ablation/{study}/.")
     parser.add_argument("--output", default=None, help="Output CSV path or f12:// URI for --study mode.")
     parser.add_argument("--n-boot", type=int, default=1000, help="Bootstrap draws (default: 1000).")
@@ -40,7 +42,10 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.study:
-        df = run_study_ablation(args.study, n_boot=args.n_boot, seed=args.seed)
+        spec = get_spec(args.dataset)
+        df = run_study_ablation(
+            args.study, n_boot=args.n_boot, seed=args.seed, dataset_id=args.dataset, spec=spec
+        )
         out_target = args.output or f"f12://experiments/ablation/{args.study}/summary_ci.csv"
         if out_target.startswith("f12://"):
             publish_ablation_report(df, output_uri=out_target)
