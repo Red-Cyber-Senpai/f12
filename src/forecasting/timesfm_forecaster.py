@@ -12,6 +12,7 @@ import pandas as pd
 
 from src.contracts.forecasting import HORIZON, validate_forecast_frame
 from src.forecasting.base import BaseForecaster
+from src.forecasting.postprocess import apply_closed_days
 
 logger = logging.getLogger(__name__)
 
@@ -313,6 +314,7 @@ class TimesFMForecaster(BaseForecaster):
                     )
 
         df = pd.DataFrame(rows)
+        df = apply_closed_days(df, panel)
         validate_forecast_frame(df)
         return df
 

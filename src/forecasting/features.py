@@ -70,6 +70,12 @@ FEATURE_SIGNAL_SOURCE: dict[str, str] = {
     "is_workday": "calendar",
     "is_payday": "calendar",
     "event_flag": "calendar",
+    "is_closed_future": "calendar",
+    "days_to_holiday": "calendar",
+    "days_since_holiday": "calendar",
+    "holiday_window": "calendar",
+    "is_dec24": "calendar",
+    "is_dec31": "calendar",
     "oil_price": "macro_oil",
     "transactions": "store_traffic",
     "temp_max_c": "weather",
@@ -143,7 +149,17 @@ def build_direct_features(
 
     present_static = [c for c in STATIC_COLS if c in work.columns]
     present_past = [c for c in PAST_OBSERVED_COLS if c in work.columns]
-    present_future = [c for c in KNOWN_FUTURE_COLS if c in work.columns]
+    d2_future_cols = (
+        "is_closed_future",
+        "days_to_holiday",
+        "days_since_holiday",
+        "holiday_window",
+        "is_dec24",
+        "is_dec31",
+    )
+    present_future = [
+        c for c in dict.fromkeys([*KNOWN_FUTURE_COLS, *d2_future_cols]) if c in work.columns
+    ]
     target_col = TARGET_COL if TARGET_COL in work.columns else "unit_sales"
 
     # Per-series cutoff snapshot: lags, rolling stats, past_observed, static
