@@ -32,11 +32,14 @@ class ModelRecord:
     metrics: dict[str, Any] = field(default_factory=dict)
     notes: str = ""
     config_hash: str | None = None
+    dataset_id: str = "favorita"
 
     def to_dict(self) -> dict[str, Any]:
         out = asdict(self)
         if self.config_hash is None:
             out.pop("config_hash", None)
+        if self.dataset_id == "favorita":
+            out.pop("dataset_id", None)
         return out
 
     @classmethod
@@ -55,6 +58,7 @@ class ModelRecord:
                 created_at=str(data["created_at"]),
                 notes=str(data.get("notes", "")),
                 config_hash=data.get("config_hash"),
+                dataset_id=str(data.get("dataset_id", "favorita")),
             )
         except KeyError as exc:
             raise ContractError(f"Missing field in ModelRecord: {exc}") from exc

@@ -125,10 +125,48 @@ _STR_COLS: tuple[str, ...] = (
 )
 
 
-def validate_panel(df: pd.DataFrame, *, meta: dict[str, Any] | None = None) -> None:
-    """Validate a C1 panel DataFrame, raising ContractError on any violation."""
+def validate_panel(
+    df: pd.DataFrame,
+    *,
+    meta: dict[str, Any] | None = None,
+    spec: Any | None = None,
+) -> None:
+    """Validate a C1 panel DataFrame (Favorita v1/v2/v3 or DatasetSpec), raising ContractError."""
     if df.empty:
         raise ContractError("Panel DataFrame must not be empty.")
+
+    if spec is not None and spec.dataset_id != "favorita":
+        req_cols = (
+            ("series_id", "date", spec.target_col)
+            + tuple(spec.static_cols)
+            + tuple(spec.known_future_cols)
+            + tuple(spec.past_observed_cols)
+        )
+        missing = [col for col in req_cols if col not in df.columns]
+        if missing:
+            raise ContractError(f"Panel ({spec.dataset_id}) is missing required columns: {missing}")
+        if df["series_id"].isna().any() or df["date"].isna().any():
+            raise ContractError("Panel key columns ('series_id', 'date') must not contain nulls.")
+        if df[spec.target_col].isna().any() or (df[spec.target_col] < 0).any():
+            raise ContractError(f"Target column '{spec.target_col}' must be non-null and >= 0.")
+        dates = pd.to_datetime(df["date"])
+        if df.assign(_date=dates).duplicated(subset=["series_id", "_date"]).any():
+            raise ContractError("Panel contains duplicate (series_id, date) keys.")
+        step_days = 7 if str(spec.freq).startswith("W") else 1
+        for series_id, grp in df.assign(_date=dates).groupby("series_id", sort=False):
+            s_dates = grp["_date"].sort_values()
+            expected_len = int((s_dates.iloc[-1] - s_dates.iloc[0]).days // step_days) + 1
+            if len(s_dates) != expected_len:
+                raise ContractError(
+                    f"Series '{series_id}' has {spec.freq} date gaps: {len(s_dates)} rows across {expected_len} periods."
+                )
+        if meta is not None and "n_series" in meta:
+            actual_series = int(df["series_id"].nunique())
+            if actual_series != int(meta["n_series"]):
+                raise ContractError(
+                    f"Panel n_series mismatch: expected {meta['n_series']}, got {actual_series}."
+                )
+        return
 
     missing = [col for col in ALL_PANEL_COLS if col not in df.columns]
     if missing:
@@ -161,6 +199,16 @@ def validate_panel(df: pd.DataFrame, *, meta: dict[str, Any] | None = None) -> N
         raise ContractError(
             f"Column 'search_trends_missing' must be integer dtype, got {df['search_trends_missing'].dtype}."
         )
+    for col in (
+        "is_closed_future",
+        "days_to_holiday",
+        "days_since_holiday",
+        "holiday_window",
+        "is_dec24",
+        "is_dec31",
+    ):
+        if col in df.columns and not pd.api.types.is_integer_dtype(df[col].dtype):
+            raise ContractError(f"Column '{col}' must be integer dtype, got {df[col].dtype}.")
 
     if df[TARGET_COL].isna().any():
         raise ContractError("Target column 'sales' must not contain nulls.")
