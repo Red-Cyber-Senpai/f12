@@ -10,11 +10,13 @@ from pathlib import Path
 import pandas as pd
 
 from src.common import storage
+from src.contracts.dataset import panel_uri, predictions_latest_uri, resolve_dataset_uri
 from src.evaluation.errors import score_forecasts
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Score C3 forecasts against C1 panel and publish C5 errors.")
+    parser.add_argument("--dataset", default="favorita", help="Dataset ID (default: favorita).")
     parser.add_argument(
         "--forecasts",
         default=None,
@@ -42,11 +44,21 @@ def main() -> None:
     elif args.run_id:
         forecasts_uri = f"f12://predictions/{args.run_id}/forecasts.parquet"
     else:
-        latest = storage.read_json("f12://predictions/LATEST.json")
+        latest_uri = resolve_dataset_uri(
+            args.dataset,
+            predictions_latest_uri(args.dataset),
+            "f12://predictions/LATEST.json",
+        )
+        latest = storage.read_json(latest_uri)
         forecasts_uri = latest["forecasts_uri"]
 
+    p_uri = resolve_dataset_uri(
+        args.dataset,
+        panel_uri(args.dataset, args.panel_version),
+        f"f12://processed/panel/{args.panel_version}/panel.parquet",
+    )
     forecasts_df = pd.read_parquet(storage.resolve(forecasts_uri))
-    panel_df = pd.read_parquet(storage.resolve(f"f12://processed/panel/{args.panel_version}/panel.parquet"))
+    panel_df = pd.read_parquet(storage.resolve(p_uri))
 
     errors_df, summary = score_forecasts(forecasts_df, panel_df)
     as_of = args.as_of or str(pd.to_datetime(errors_df["cutoff"]).max().date())

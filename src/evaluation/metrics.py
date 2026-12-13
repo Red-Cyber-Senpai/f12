@@ -70,12 +70,54 @@ def smape(
         return 0.0
     denom = np.abs(y) + np.abs(yhat)
     num = 2.0 * np.abs(y - yhat)
-    terms = np.where(denom > 0.0, num / denom, 0.0)
+    terms = np.zeros_like(num, dtype=np.float64)
+    np.divide(num, denom, out=terms, where=denom > 0.0)
     return float(np.mean(terms))
 
 
-def compute_metrics(df: pd.DataFrame) -> dict[str, float]:
-    """Compute overall probabilistic and point metrics from a forecast or C5 v2 errors frame."""
+def compute_wmae(
+    y_true: np.ndarray | pd.Series,
+    y_pred: np.ndarray | pd.Series,
+    weights: np.ndarray | pd.Series | None = None,
+) -> float:
+    """Compute Weighted Mean Absolute Error: sum(w_i * |y_i - yhat_i|) / sum(w_i)."""
+    y = np.asarray(y_true, dtype=np.float64)
+    yhat = np.asarray(y_pred, dtype=np.float64)
+    if len(y) == 0:
+        return 0.0
+    w = np.ones_like(y, dtype=np.float64) if weights is None else np.asarray(weights, dtype=np.float64)
+    w_sum = float(np.sum(w))
+    if w_sum <= 0.0:
+        return 0.0
+    return float(np.sum(w * np.abs(y - yhat)) / w_sum)
+
+
+def compute_mase(
+    y_true: np.ndarray | pd.Series,
+    y_pred: np.ndarray | pd.Series,
+    y_train: np.ndarray | pd.Series,
+    season_length: int,
+) -> float:
+    """Compute Mean Absolute Scaled Error using seasonal_naive(season_length) on y_train."""
+    y = np.asarray(y_true, dtype=np.float64)
+    yhat = np.asarray(y_pred, dtype=np.float64)
+    yt = np.asarray(y_train, dtype=np.float64)
+    if len(y) == 0 or len(yt) <= season_length or season_length <= 0:
+        return float("nan")
+    scale = float(np.mean(np.abs(yt[season_length:] - yt[:-season_length])))
+    if scale <= 0.0:
+        return float("nan")
+    return float(np.mean(np.abs(y - yhat)) / scale)
+
+
+def compute_metrics(
+    df: pd.DataFrame,
+    *,
+    weights: np.ndarray | pd.Series | None = None,
+    spec: Any | None = None,
+) -> dict[str, float]:
+    """Compute overall probabilistic and point metrics from a forecast or C5 errors frame."""
+    del spec
     if df.empty:
         return {
             "wql": 0.0,
@@ -113,7 +155,7 @@ def compute_metrics(df: pd.DataFrame) -> dict[str, float]:
         mae_val = float(np.mean(np.abs(err)))
         cov_val = float(np.mean((y >= q10) & (y <= q90)))
 
-    return {
+    out = {
         "wql": wql_val,
         "wape": wape_val,
         "smape": smape_val,
@@ -126,3 +168,7 @@ def compute_metrics(df: pd.DataFrame) -> dict[str, float]:
         "coverage_80": cov_val,
         "mean_interval_width": float(np.mean(q90 - q10)),
     }
+    w_arr = weights if weights is not None else (df["weight"] if "weight" in df.columns else None)
+    if w_arr is not None:
+        out["wmae"] = compute_wmae(y, q50, w_arr)
+    return out
