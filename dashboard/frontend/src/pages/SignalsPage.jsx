@@ -8,7 +8,12 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { getSeriesSignals, getSignalAblation, getSignals } from "../api/client";
+import {
+  getSeriesSignals,
+  getSignalAblation,
+  getSignals,
+  getSignalsCompare,
+} from "../api/client";
 import SeriesPicker from "../components/SeriesPicker";
 
 function SignalChart({ title, data, dataKey, color }) {
@@ -43,10 +48,12 @@ export default function SignalsPage({ seriesList, selectedSeries, onSelectSeries
   const [status, setStatus] = useState(null);
   const [points, setPoints] = useState([]);
   const [ablation, setAblation] = useState(null);
+  const [compare, setCompare] = useState(null);
 
   useEffect(() => {
     getSignals().then(setStatus).catch(() => setStatus(null));
     getSignalAblation().then(setAblation).catch(() => setAblation(null));
+    getSignalsCompare().then(setCompare).catch(() => setCompare(null));
   }, []);
 
   useEffect(() => {
@@ -168,6 +175,73 @@ export default function SignalsPage({ seriesList, selectedSeries, onSelectSeries
           </div>
         )}
       </div>
+
+      {compare?.datasets && (
+        <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
+          <h3 className="mb-3 text-sm font-semibold text-slate-200">
+            Cross-Dataset Signal Evidence (Favorita vs. Walmart)
+          </h3>
+          <div className="grid gap-6 md:grid-cols-2">
+            {["favorita", "walmart"].map((dsName) => {
+              const ds = compare.datasets[dsName];
+              const shares = Object.entries(ds?.shap_source_shares || {});
+              const rows = ds?.ablation?.rows || [];
+              return (
+                <div key={dsName} className="space-y-3 rounded border border-slate-800 bg-slate-950/50 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-sky-300">
+                      {dsName}
+                    </span>
+                    <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300">
+                      {dsName === "favorita"
+                        ? ds?.panel_signals?.weather_fc_method || "seeded_noise_proxy"
+                        : "exog: past_observed"}
+                    </span>
+                  </div>
+                  {rows.length === 0 ? (
+                    <p className="text-xs text-slate-400">Awaiting {dsName} ablation artifact.</p>
+                  ) : (
+                    <div className="space-y-1 text-xs">
+                      {rows.map((r) => (
+                        <div key={r.dropped_source} className="flex items-center justify-between">
+                          <span className="font-mono text-slate-300">{r.dropped_source}</span>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-slate-200">
+                              ΔWQL {Number(r.delta_wql).toFixed(4)}
+                            </span>
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] ${
+                                r.significant
+                                  ? "bg-emerald-500/20 text-emerald-300"
+                                  : "bg-slate-700 text-slate-300"
+                              }`}
+                            >
+                              {r.significant ? "Significant" : "Noise"}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {shares.length > 0 && (
+                    <div className="border-t border-slate-800 pt-2">
+                      <p className="mb-1 text-[11px] font-medium text-slate-400">SHAP Source Shares</p>
+                      <div className="space-y-1 text-xs">
+                        {shares.map(([src, val]) => (
+                          <div key={src} className="flex items-center justify-between">
+                            <span className="text-slate-300">{src}</span>
+                            <span className="font-mono text-sky-400">{(Number(val) * 100).toFixed(1)}%</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

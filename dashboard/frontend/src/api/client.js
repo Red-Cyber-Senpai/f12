@@ -111,8 +111,12 @@ export function getPipelineStatus() {
   return request("/api/v1/pipeline/status");
 }
 
-export function getSignalAblation() {
-  return request("/api/v1/signals/ablation");
+export function getSignalAblation(dataset = "favorita") {
+  return request(`/api/v1/signals/ablation?dataset=${encodeURIComponent(dataset)}`);
+}
+
+export function getSignalsCompare() {
+  return request("/api/v1/signals/compare");
 }
 
 export function getErrorsByTier(dataset = "favorita") {

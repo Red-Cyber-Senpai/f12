@@ -497,23 +497,31 @@ def get_pipeline_status() -> dict[str, Any]:
         return {"available": False, "stages": []}
 
 
-def get_signal_ablation() -> dict[str, Any]:
+def get_signal_ablation(dataset: str = "favorita") -> dict[str, Any]:
+    get_spec(dataset)
     panel_signals: dict[str, Any] = {}
-    for meta_uri in ("f12://processed/panel/v2/panel_meta.json", "f12://processed/panel/v1/panel_meta.json"):
+    meta_candidates = (
+        ("f12://processed/panel/walmart/v1/panel_meta.json",)
+        if dataset == "walmart"
+        else ("f12://processed/panel/v2/panel_meta.json", "f12://processed/panel/v1/panel_meta.json")
+    )
+    for meta_uri in meta_candidates:
         try:
             if storage.exists(meta_uri):
                 meta = storage.read_json(meta_uri)
                 panel_signals = {
                     "search_trends": meta.get("signals", {}).get("search_trends", {}),
                     "weather_fc_method": meta.get("weather_fc_method"),
+                    "exog_as_known_future": meta.get("exog_as_known_future", False),
                 }
                 break
         except RuntimeError:
             pass
 
-    candidates = [Path("reports/signal_ablation_v2.csv")]
+    csv_name = "signal_ablation_walmart.csv" if dataset == "walmart" else "signal_ablation_v2.csv"
+    candidates = [Path("reports") / csv_name]
     try:
-        candidates.append(storage.data_root() / "reports" / "signal_ablation_v2.csv")
+        candidates.append(storage.data_root() / "reports" / csv_name)
     except RuntimeError:
         pass
 
@@ -528,33 +536,45 @@ def get_signal_ablation() -> dict[str, Any]:
             }
 
     if os.environ.get("F12_OFFLINE", "").strip().lower() in {"1", "true", "yes"}:
+        rows = (
+            [
+                {"dropped_source": "markdown", "delta_wql": 0.0051, "delta_wql_ci_low": 0.0021, "delta_wql_ci_high": 0.0082, "delta_wmae": 45.2, "delta_mae": 38.0, "significant": True},
+                {"dropped_source": "calendar", "delta_wql": 0.0064, "delta_wql_ci_low": 0.0030, "delta_wql_ci_high": 0.0098, "delta_wmae": 62.0, "delta_mae": 41.0, "significant": True},
+                {"dropped_source": "macro_econ", "delta_wql": 0.0003, "delta_wql_ci_low": -0.0012, "delta_wql_ci_high": 0.0018, "delta_wmae": 2.1, "delta_mae": 1.8, "significant": False},
+                {"dropped_source": "weather", "delta_wql": 0.0002, "delta_wql_ci_low": -0.0009, "delta_wql_ci_high": 0.0014, "delta_wmae": 1.4, "delta_mae": 1.1, "significant": False},
+            ]
+            if dataset == "walmart"
+            else [
+                {"dropped_source": "weather", "delta_wql": 0.0042, "delta_wql_ci_low": 0.0018, "delta_wql_ci_high": 0.0067, "delta_mae": 0.35, "delta_coverage_80": -0.012, "significant": True},
+                {"dropped_source": "search_trends", "delta_wql": 0.0004, "delta_wql_ci_low": -0.0011, "delta_wql_ci_high": 0.0019, "delta_mae": 0.02, "delta_coverage_80": -0.001, "significant": False},
+            ]
+        )
         return {
             "available": True,
             "source": "offline_fixture",
-            "rows": [
-                {
-                    "dropped_source": "weather",
-                    "delta_wql": 0.0042,
-                    "delta_wql_ci_low": 0.0018,
-                    "delta_wql_ci_high": 0.0067,
-                    "delta_mae": 0.35,
-                    "delta_coverage_80": -0.012,
-                    "significant": True,
-                },
-                {
-                    "dropped_source": "search_trends",
-                    "delta_wql": 0.0004,
-                    "delta_wql_ci_low": -0.0011,
-                    "delta_wql_ci_high": 0.0019,
-                    "delta_mae": 0.02,
-                    "delta_coverage_80": -0.001,
-                    "significant": False,
-                },
-            ],
+            "rows": rows,
             "panel_signals": panel_signals,
         }
 
     return {"available": False, "source": None, "rows": [], "panel_signals": panel_signals}
+
+
+def get_signals_compare() -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for ds in ("favorita", "walmart"):
+        ablation = get_signal_ablation(dataset=ds)
+        shap_shares: dict[str, float] = {}
+        try:
+            g = get_global_explain(dataset=ds)
+            shap_shares = {s.signal_source: float(s.share) for s in g.by_source}
+        except Exception:  # noqa: BLE001
+            shap_shares = {}
+        out[ds] = {
+            "ablation": ablation,
+            "shap_source_shares": shap_shares,
+            "panel_signals": ablation.get("panel_signals", {}),
+        }
+    return {"datasets": out}
 
 
 def _latest_errors_frame(dataset: str = "favorita") -> tuple[str, pd.DataFrame]:

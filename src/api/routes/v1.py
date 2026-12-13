@@ -188,8 +188,16 @@ def signals_status() -> dict[str, Any]:
 
 
 @router.get("/signals/ablation")
-def signals_ablation() -> dict[str, Any]:
-    return storage_reader.get_signal_ablation()
+def signals_ablation(dataset: str = Query(default="favorita")) -> dict[str, Any]:
+    try:
+        return storage_reader.get_signal_ablation(dataset=dataset)
+    except ContractError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/signals/compare")
+def signals_compare() -> dict[str, Any]:
+    return storage_reader.get_signals_compare()
 
 
 @router.get("/signals/{series_id:path}")
