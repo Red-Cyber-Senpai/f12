@@ -1,0 +1,8 @@
+model,fit_wql,oos_wql,relative_gap,n_cutoffs
+seasonal_naive,0.156376,0.133501,-0.146281,12
+timesfm,0.05475,0.045687,-0.165543,12
+chronos_bolt,0.062667,0.049644,-0.207808,12
+lgbm_quantile,0.08313,0.068541,-0.175492,12
+timesfm+adapter_v2,0.065856,0.046494,-0.294005,12
+chronos_bolt+adapter_v2,0.064504,0.046781,-0.27476,12
+ensemble_v2,0.05782,0.044767,-0.225753,12
