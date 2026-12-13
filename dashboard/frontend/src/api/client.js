@@ -110,3 +110,17 @@ export function getPipelineStatus() {
 export function getSignalAblation() {
   return request("/api/v1/signals/ablation");
 }
+
+export function getErrorsByTier(dataset = "favorita") {
+  return request(`/api/v1/monitoring/errors/by-tier?dataset=${encodeURIComponent(dataset)}`);
+}
+
+export function getErrorsByLevel(dataset = "favorita") {
+  return request(`/api/v1/monitoring/errors/by-level?dataset=${encodeURIComponent(dataset)}`);
+}
+
+export function getErrorsByFold(dataset = "favorita", model = "ensemble_v2") {
+  return request(
+    `/api/v1/monitoring/errors/by-fold?dataset=${encodeURIComponent(dataset)}&model=${encodeURIComponent(model)}`
+  );
+}
