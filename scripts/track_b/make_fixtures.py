@@ -477,6 +477,102 @@ def main() -> None:
     w_panel.to_parquet(w_dir / "panel.parquet", index=False)
     (w_dir / "panel_meta.json").write_text(json.dumps(w_meta, indent=2), encoding="utf-8")
 
+    # Walmart C3 forecasts + LATEST.json
+    w_run_id = "20120727T0000-lgbm"
+    w_pred_dir = FIXTURES_ROOT / "predictions" / "walmart" / w_run_id
+    w_pred_dir.mkdir(parents=True, exist_ok=True)
+    w_cutoff = w_spec.holdout_cutoff
+    w_fc_rows = []
+    for sid in sorted(w_panel["series_id"].unique()):
+        sub = w_panel[(w_panel["series_id"] == sid) & (w_panel["date"] > w_cutoff)].sort_values("date")
+        for step_idx, (_, r) in enumerate(sub.iterrows(), start=1):
+            q50 = float(r["sales"])
+            w_fc_rows.append(
+                {
+                    "series_id": sid,
+                    "cutoff": w_cutoff,
+                    "date": r["date"],
+                    "horizon_step": np.int16(step_idx),
+                    "model_name": "lgbm_quantile",
+                    "model_version": "wal-lgbm-v1",
+                    "q10": np.float32(q50 * 0.9),
+                    "q50": np.float32(q50),
+                    "q90": np.float32(q50 * 1.1),
+                    "mean": np.float32(q50),
+                    "y": np.float32(q50),
+                    "weight": np.float32(r["weight"]),
+                }
+            )
+    w_full = pd.DataFrame(w_fc_rows)
+    w_fc = w_full.drop(columns=["y", "weight"]).copy()
+    validate_forecast_frame(w_fc)
+    w_fc.to_parquet(w_pred_dir / "forecasts.parquet", index=False)
+    w_latest = LatestPointer(
+        schema_version=SCHEMA_VERSION,
+        run_id=w_run_id,
+        model_version="wal-lgbm-v1",
+        cutoff=w_cutoff.isoformat(),
+        horizon=w_spec.horizon,
+        created_at="2012-07-27T01:00:00Z",
+        forecasts_uri=f"f12://predictions/walmart/{w_run_id}/forecasts.parquet",
+        explanations_uri=f"f12://explanations/walmart/{w_run_id}/",
+    )
+    validate_latest_pointer(w_latest)
+    (FIXTURES_ROOT / "predictions" / "walmart" / "LATEST.json").write_text(
+        json.dumps(w_latest.to_dict(), indent=2), encoding="utf-8"
+    )
+
+    # Walmart C5 errors
+    w_err_dir = FIXTURES_ROOT / "monitoring" / "errors" / "walmart"
+    w_err_dir.mkdir(parents=True, exist_ok=True)
+    w_err = w_full.drop(columns=["weight"]).copy()
+    w_err["ae"] = np.float32(0.0)
+    w_err["wql"] = np.float32(0.01)
+    w_err["abs_y"] = np.abs(w_err["y"]).astype("float32")
+    w_err["pinball_mean"] = np.float32(0.0)
+    w_err["smape_term"] = np.float32(0.0)
+    w_err["covered_80"] = True
+    w_err["dataset_id"] = "walmart"
+    w_err["weight"] = w_full["weight"].astype("float32")
+    validate_errors_frame(w_err)
+    w_err.to_parquet(w_err_dir / f"{w_cutoff.isoformat()}.parquet", index=False)
+
+    # Walmart C7 explanations
+    w_exp_dir = FIXTURES_ROOT / "explanations" / "walmart" / w_run_id
+    w_exp_dir.mkdir(parents=True, exist_ok=True)
+    w_exp_rows = []
+    for _, r in w_fc.iterrows():
+        q50 = float(r["q50"])
+        w_exp_rows.append(
+            {
+                "series_id": r["series_id"],
+                "cutoff": r["cutoff"],
+                "date": r["date"],
+                "horizon_step": np.int16(r["horizon_step"]),
+                "model_version": "wal-lgbm-v1",
+                "component": "lgbm",
+                "feature": "is_holiday",
+                "feature_value": np.float32(0.0),
+                "contribution": np.float32(q50 * 0.2),
+                "signal_source": "calendar",
+                "base_value": np.float32(q50 * 0.8),
+                "kind": "additive",
+            }
+        )
+    w_local = pd.DataFrame(w_exp_rows)
+    validate_local_explanations(w_local, forecasts=w_fc)
+    w_local.to_parquet(w_exp_dir / "local.parquet", index=False)
+    w_global = {
+        "schema_version": SCHEMA_VERSION,
+        "model_version": "wal-lgbm-v1",
+        "method": "tree_shap",
+        "by_feature": [{"feature": "is_holiday", "signal_source": "calendar", "mean_abs_contribution": 150.0}],
+        "by_source": [{"signal_source": "calendar", "share": 1.0}],
+        "attribution_space": "unit",
+    }
+    validate_global_explanations(w_global)
+    (w_exp_dir / "global.json").write_text(json.dumps(w_global, indent=2), encoding="utf-8")
+
     total_bytes = sum(p.stat().st_size for p in FIXTURES_ROOT.rglob("*") if p.is_file())
     print(f"Generated offline fixtures under {FIXTURES_ROOT} ({total_bytes / 1024:.1f} KB)")
 

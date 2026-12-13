@@ -11,12 +11,24 @@ from typing import Any
 import pandas as pd
 
 from src.common import storage
+from src.contracts import ContractError
+from src.contracts.dataset import (
+    DatasetSpec,
+    get_spec,
+    list_specs,
+    panel_meta_uri,
+    panel_uri,
+    predictions_latest_uri,
+    resolve_dataset_uri,
+)
 from src.contracts.pipeline import validate_pipeline_manifest
 from src.evaluation.diagnostics import is_december_fold, volume_tier_breakdown
 from src.evaluation.hierarchy import compute_hierarchy_metrics
 from src.evaluation.metrics import compute_metrics
 from src.contracts.api import (
     ContributionItem,
+    DatasetSpecItem,
+    DatasetsResponse,
     ExplainResponse,
     ForecastPoint,
     ForecastResponse,
@@ -39,13 +51,32 @@ def _env_key() -> tuple[str, str]:
     )
 
 
-@lru_cache(maxsize=4)
-def _load_panel_cached(env_key: tuple[str, str]) -> pd.DataFrame:
+@lru_cache(maxsize=8)
+def _load_panel_cached(dataset: str, env_key: tuple[str, str]) -> pd.DataFrame:
     del env_key
-    path = storage.resolve("f12://processed/panel/v1/panel.parquet")
+    p_uri = resolve_dataset_uri(
+        dataset,
+        panel_uri(dataset, "v1"),
+        "f12://processed/panel/v1/panel.parquet",
+    )
+    path = storage.resolve(p_uri)
     df = pd.read_parquet(path)
     df["date_str"] = pd.to_datetime(df["date"]).dt.strftime("%Y-%m-%d")
     return df
+
+
+def get_datasets() -> DatasetsResponse:
+    items = [
+        DatasetSpecItem(
+            dataset_id=s.dataset_id,
+            freq=s.freq,
+            horizon=s.horizon,
+            season_length=s.season_length,
+            holdout_cutoff=s.holdout_cutoff.isoformat(),
+        )
+        for s in list_specs()
+    ]
+    return DatasetsResponse(datasets=items)
 
 
 @lru_cache(maxsize=8)
@@ -107,19 +138,22 @@ def get_health() -> HealthResponse:
 def list_series(
     store_nbr: int | None = None,
     family: str | None = None,
+    dataset: str = "favorita",
 ) -> list[SeriesItem]:
-    df = _load_panel_cached(_env_key())
-    meta = df[["series_id", "store_nbr", "family"]].drop_duplicates()
+    spec = get_spec(dataset)
+    df = _load_panel_cached(dataset, _env_key())
+    fam_col = "family" if "family" in df.columns else spec.static_cols[1]
+    meta = df[["series_id", "store_nbr", fam_col]].drop_duplicates()
     if store_nbr is not None:
         meta = meta[meta["store_nbr"] == store_nbr]
     if family is not None:
-        meta = meta[meta["family"] == family]
-    meta = meta.sort_values(["store_nbr", "family"])
+        meta = meta[meta[fam_col].astype(str) == family]
+    meta = meta.sort_values(["store_nbr", fam_col])
     return [
         SeriesItem(
             series_id=str(row["series_id"]),
             store_nbr=int(row["store_nbr"]),
-            family=str(row["family"]),
+            family=str(row[fam_col]),
         )
         for _, row in meta.iterrows()
     ]
@@ -129,11 +163,18 @@ def get_forecast(
     series_id: str,
     run_id: str = "latest",
     history_days: int = 90,
+    dataset: str = "favorita",
 ) -> ForecastResponse:
+    get_spec(dataset)
     if run_id == "latest":
-        if not storage.exists("f12://predictions/LATEST.json"):
-            raise FileNotFoundError("LATEST.json not found in storage.")
-        latest = storage.read_json("f12://predictions/LATEST.json")
+        latest_uri = resolve_dataset_uri(
+            dataset,
+            predictions_latest_uri(dataset),
+            "f12://predictions/LATEST.json",
+        )
+        if not storage.exists(latest_uri):
+            raise FileNotFoundError(f"LATEST.json not found for '{dataset}'.")
+        latest = storage.read_json(latest_uri)
         forecasts_uri = latest["forecasts_uri"]
         model_version = latest["model_version"]
         cutoff = latest["cutoff"]
@@ -153,7 +194,7 @@ def get_forecast(
         cutoff = str(sub_f["cutoff_str"].iloc[0])
     model_version = str(sub_f["model_version"].iloc[0])
 
-    panel_df = _load_panel_cached(_env_key())
+    panel_df = _load_panel_cached(dataset, _env_key())
     sub_p = panel_df[
         (panel_df["series_id"] == series_id) & (panel_df["date_str"] <= cutoff)
     ].sort_values("date_str")
@@ -183,10 +224,16 @@ def get_forecast(
     )
 
 
-def get_global_explain() -> GlobalExplainResponse:
-    if not storage.exists("f12://predictions/LATEST.json"):
-        raise FileNotFoundError("LATEST.json not found.")
-    latest = storage.read_json("f12://predictions/LATEST.json")
+def get_global_explain(dataset: str = "favorita") -> GlobalExplainResponse:
+    get_spec(dataset)
+    latest_uri = resolve_dataset_uri(
+        dataset,
+        predictions_latest_uri(dataset),
+        "f12://predictions/LATEST.json",
+    )
+    if not storage.exists(latest_uri):
+        raise FileNotFoundError(f"LATEST.json not found for '{dataset}'.")
+    latest = storage.read_json(latest_uri)
     exp_uri = latest.get("explanations_uri")
     if not exp_uri:
         raise FileNotFoundError("No explanations_uri in LATEST.json.")
@@ -196,10 +243,20 @@ def get_global_explain() -> GlobalExplainResponse:
     return GlobalExplainResponse.model_validate(storage.read_json(global_uri))
 
 
-def get_local_explain(series_id: str, target_date: str | None = None) -> ExplainResponse:
-    if not storage.exists("f12://predictions/LATEST.json"):
-        raise FileNotFoundError("LATEST.json not found.")
-    latest = storage.read_json("f12://predictions/LATEST.json")
+def get_local_explain(
+    series_id: str,
+    target_date: str | None = None,
+    dataset: str = "favorita",
+) -> ExplainResponse:
+    get_spec(dataset)
+    latest_uri = resolve_dataset_uri(
+        dataset,
+        predictions_latest_uri(dataset),
+        "f12://predictions/LATEST.json",
+    )
+    if not storage.exists(latest_uri):
+        raise FileNotFoundError(f"LATEST.json not found for '{dataset}'.")
+    latest = storage.read_json(latest_uri)
     exp_uri = latest.get("explanations_uri")
     if not exp_uri:
         raise FileNotFoundError("No explanations_uri in LATEST.json.")
@@ -299,21 +356,9 @@ def get_drift_report(as_of: str | None = None) -> dict[str, Any]:
     return json.loads(files[-1].read_text(encoding="utf-8"))
 
 
-def get_error_summary(as_of: str | None = None) -> dict[str, Any]:
-    root = storage.data_root() / "monitoring" / "errors"
-    if not root.exists():
-        raise FileNotFoundError("No monitoring errors directory found.")
-    if as_of:
-        target = root / f"{as_of}.parquet"
-        if not target.exists():
-            raise FileNotFoundError(f"Errors frame for '{as_of}' not found.")
-    else:
-        files = sorted(root.glob("*.parquet"))
-        if not files:
-            raise FileNotFoundError("No errors parquet files found.")
-        target = files[-1]
-
-    df = pd.read_parquet(target)
+def get_error_summary(as_of: str | None = None, dataset: str = "favorita") -> dict[str, Any]:
+    get_spec(dataset)
+    as_of_stem, df = _latest_errors_frame(dataset) if as_of is None else (as_of, pd.read_parquet(storage.data_root() / "monitoring" / "errors" / f"{as_of}.parquet"))
     if {"y", "q10", "q50", "q90"}.issubset(df.columns):
         m = compute_metrics(df)
         mean_wql = float(m["wql"])
@@ -328,7 +373,7 @@ def get_error_summary(as_of: str | None = None) -> dict[str, Any]:
         wape_val = None
         smape_val = None
     return {
-        "as_of": target.stem,
+        "as_of": as_of_stem,
         "n_rows": int(len(df)),
         "mean_wql": mean_wql,
         "mean_ae": mean_ae,
@@ -630,8 +675,9 @@ def get_signals_status() -> dict[str, Any]:
     return {"date_max": date_max_str, "signals": signals_out}
 
 
-def get_series_signals(series_id: str, days: int = 90) -> dict[str, Any]:
-    df = _load_panel_cached(_env_key())
+def get_series_signals(series_id: str, days: int = 90, dataset: str = "favorita") -> dict[str, Any]:
+    get_spec(dataset)
+    df = _load_panel_cached(dataset, _env_key())
     sub = df[df["series_id"] == series_id].sort_values("date_str")
     if sub.empty:
         raise KeyError(f"Series '{series_id}' not found in panel.")

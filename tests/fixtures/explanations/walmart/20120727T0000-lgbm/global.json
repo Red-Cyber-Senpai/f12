@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "model_version": "wal-lgbm-v1",
+  "method": "tree_shap",
+  "by_feature": [
+    {
+      "feature": "is_holiday",
+      "signal_source": "calendar",
+      "mean_abs_contribution": 150.0
+    }
+  ],
+  "by_source": [
+    {
+      "signal_source": "calendar",
+      "share": 1.0
+    }
+  ],
+  "attribution_space": "unit"
+}
