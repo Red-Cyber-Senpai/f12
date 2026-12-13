@@ -69,6 +69,29 @@ def sample_training_windows(
     return windows
 
 
+def _prepare_chronos_labels(tokenizer: Any, tgt_tensor: Any, scale: Any) -> Any:
+    """Pad/slice target to tokenizer.config.prediction_length and mask padded positions to -100."""
+    import torch
+
+    tok_pred_len = int(tokenizer.config.prediction_length)
+    cur_len = int(tgt_tensor.shape[-1])
+    if cur_len < tok_pred_len:
+        pad = torch.full(
+            (*tgt_tensor.shape[:-1], tok_pred_len - cur_len),
+            float("nan"),
+            dtype=tgt_tensor.dtype,
+            device=tgt_tensor.device,
+        )
+        tgt_aligned = torch.cat([tgt_tensor, pad], dim=-1)
+    elif cur_len > tok_pred_len:
+        tgt_aligned = tgt_tensor[..., :tok_pred_len]
+    else:
+        tgt_aligned = tgt_tensor
+
+    labels, labels_mask = tokenizer.label_input_transform(tgt_aligned, scale)
+    return labels.masked_fill(~labels_mask.bool(), -100)
+
+
 def finetune_chronos(
     panel: pd.DataFrame,
     train_end: date,
@@ -161,10 +184,7 @@ def finetune_chronos(
             input_ids, attention_mask, scale = pipeline.tokenizer.context_input_transform(
                 ctx_padded
             )
-            labels, labels_mask = pipeline.tokenizer.label_input_transform(
-                tgt_tensor, scale
-            )
-            labels = labels.masked_fill(~labels_mask, -100)
+            labels = _prepare_chronos_labels(pipeline.tokenizer, tgt_tensor, scale)
 
             outputs = t5_model(
                 input_ids=input_ids.to(device),
@@ -196,12 +216,14 @@ def finetune_chronos(
         torch.mps.empty_cache()
 
     final_step = start_step + max_steps
+    selected_base = str(cfg.get("selected_base_model", model_id))
     manifest = {
         "schema_version": SCHEMA_VERSION,
         "model_name": "chronos_ft",
         "version": f"chronos-ft-step{final_step}",
         "class_path": "src.training.chronos_finetune.ChronosFineTunedForecaster",
         "model_id": model_id,
+        "selected_base_model": selected_base,
         "train_end": pd.Timestamp(train_end).date().isoformat(),
         "steps": final_step,
         "device": device,
@@ -213,6 +235,19 @@ def finetune_chronos(
     }
     (out_dir / MANIFEST_FILENAME).write_text(
         json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+    )
+    (out_dir / "meta.json").write_text(
+        json.dumps(
+            {
+                "selected_base_model": selected_base,
+                "pipeline_class": "ChronosPipeline",
+                "steps": final_step,
+                "train_end": manifest["train_end"],
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
     )
     return manifest
 
@@ -366,3 +401,43 @@ __all__ = [
     "load_chronos_ft_config",
     "sample_training_windows",
 ]
+
+
+def main() -> None:
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Fine-tune Chronos on MPS/CPU (A6.3).")
+    parser.add_argument("--config", default=str(DEFAULT_CONFIG_PATH))
+    parser.add_argument("--panel-version", default="v2")
+    parser.add_argument("--max-steps", type=int, default=None)
+    parser.add_argument("--resume", default=None)
+    parser.add_argument("--max-series", type=int, default=None)
+    parser.add_argument("--output-uri", default=None)
+    args = parser.parse_args()
+
+    cfg = load_chronos_ft_config(args.config)
+    if args.max_steps is not None:
+        cfg["max_steps"] = args.max_steps
+    out_uri = args.output_uri or str(cfg.get("checkpoint_dir", "f12://models/chronos_ft/"))
+
+    panel_path = resolve_uri(f"f12://processed/panel/{args.panel_version}/panel.parquet")
+    if not panel_path.exists() and args.panel_version == "v2":
+        panel_path = resolve_uri("f12://processed/panel/v1/panel.parquet")
+    panel = pd.read_parquet(panel_path)
+    if args.max_series is not None:
+        sids = sorted(panel["series_id"].unique().tolist())[: args.max_series]
+        panel = panel[panel["series_id"].isin(sids)].copy()
+
+    train_end = date.fromisoformat(str(cfg.get("train_end", "2016-08-15")))
+    manifest = finetune_chronos(
+        panel=panel,
+        train_end=train_end,
+        output_uri=out_uri,
+        config=cfg,
+        resume_from=args.resume,
+    )
+    print(json.dumps(manifest, indent=2))
+
+
+if __name__ == "__main__":
+    main()
