@@ -81,6 +81,12 @@ def test_a69_walmart_publish_and_a611_final_holdout(
     assert "walmart" in df["dataset_id"].tolist()
     assert df.loc[df["dataset_id"] == "walmart", "wmae"].notna().all()
 
+    # Regression: Walmart panel with is_holiday and NO weight column
+    wm_no_wt = pd.read_parquet(dest_wm).drop(columns=["weight"], errors="ignore")
+    wm_no_wt.to_parquet(dest_wm, index=False)
+    df2 = run_a611_final_holdout(output_csv=out_csv)
+    assert df2.loc[df2["dataset_id"] == "walmart", "wmae"].notna().all()
+
 
 def test_a69_a611_cli_help_no_torch() -> None:
     for script in ("scripts/track_a/run_a69_walmart_publish.py", "scripts/track_a/run_a611_final_holdout.py"):

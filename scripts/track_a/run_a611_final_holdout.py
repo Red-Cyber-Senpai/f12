@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from src.contracts.dataset import get_spec
@@ -57,6 +58,9 @@ def _score_latest(
         return None
 
     spec = get_spec(dataset_id)
+    h_weight = float(getattr(spec, "holiday_weight", 5.0 if dataset_id == "walmart" else 1.0))
+    if h_weight > 1.0 and "weight" not in merged.columns and "is_holiday" in merged.columns:
+        merged["weight"] = np.where(merged["is_holiday"].fillna(0).astype(int) == 1, h_weight, 1.0)
     metrics = compute_metrics(merged, spec=spec)
     return {
         "dataset_id": dataset_id,
