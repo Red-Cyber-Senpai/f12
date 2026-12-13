@@ -211,12 +211,21 @@ def build_direct_features(
 
     snapshot_df = pd.DataFrame(snapshot_rows)
 
+    # Infer step_days (7 for weekly W-FRI, 1 for daily)
+    step_days = 1
+    unique_dates = np.sort(work["_date_ts"].unique())
+    if len(unique_dates) >= 2:
+        diffs = np.diff(unique_dates).astype("timedelta64[D]").astype(int)
+        pos_diffs = diffs[diffs > 0]
+        if len(pos_diffs) > 0 and int(np.median(pos_diffs)) >= 5:
+            step_days = 7
+
     # Expand across horizon_step 1..horizon
     steps_df = pd.DataFrame(
         {
             "horizon_step": list(range(1, horizon + 1)),
-            "date": [cutoff_date + timedelta(days=s) for s in range(1, horizon + 1)],
-            "_date_ts": [cutoff_ts + pd.Timedelta(days=s) for s in range(1, horizon + 1)],
+            "date": [cutoff_date + timedelta(days=s * step_days) for s in range(1, horizon + 1)],
+            "_date_ts": [cutoff_ts + pd.Timedelta(days=s * step_days) for s in range(1, horizon + 1)],
         }
     )
 

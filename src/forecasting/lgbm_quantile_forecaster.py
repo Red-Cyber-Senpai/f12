@@ -86,18 +86,28 @@ class LGBMQuantileForecaster(BaseForecaster):
         target_col = "sales" if "sales" in train_panel.columns else "unit_sales"
         min_date = train_panel["_date_ts"].min().date()
 
+        # Infer step_days (7 for weekly W-FRI, 1 for daily)
+        step_days = 1
+        u_dates = np.sort(train_panel["_date_ts"].unique())
+        if len(u_dates) >= 2:
+            diffs = np.diff(u_dates).astype("timedelta64[D]").astype(int)
+            pos_diffs = diffs[diffs > 0]
+            if len(pos_diffs) > 0 and int(np.median(pos_diffs)) >= 5:
+                step_days = 7
+
         # Choose direct training cutoffs so cutoff + horizon <= train_end
-        latest_cutoff = train_end_date - timedelta(days=1)
+        latest_cutoff = train_end_date - timedelta(days=step_days)
         earliest_cutoff = min(
             latest_cutoff,
-            min_date + timedelta(days=min(28, max(1, (latest_cutoff - min_date).days // 2))),
+            min_date + timedelta(days=min(28 * step_days, max(step_days, (latest_cutoff - min_date).days // 2))),
         )
 
+        stride_days = self.cutoff_stride if step_days == 1 else max(7, (self.cutoff_stride // 7) * 7)
         cutoffs: list[date] = []
         cur = latest_cutoff
         while cur >= earliest_cutoff and len(cutoffs) < self.max_train_cutoffs:
             cutoffs.append(cur)
-            cur -= timedelta(days=self.cutoff_stride)
+            cur -= timedelta(days=stride_days)
         cutoffs.reverse()
 
         if not cutoffs:
