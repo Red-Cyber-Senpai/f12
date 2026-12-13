@@ -79,6 +79,7 @@ def test_a69_walmart_publish_and_a611_final_holdout(
         "wmae",
     ]
     assert "walmart" in df["dataset_id"].tolist()
+    assert df.loc[df["dataset_id"] == "walmart", "wmae"].notna().all()
 
 
 def test_a69_a611_cli_help_no_torch() -> None:
