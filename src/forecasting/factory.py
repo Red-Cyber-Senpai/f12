@@ -15,6 +15,7 @@ KNOWN_FORECASTERS: tuple[str, ...] = (
     "chronos_bolt",
     "chronos_ft",
     "timesfm",
+    "timesfm_cov",
     "ensemble",
 )
 
@@ -41,6 +42,10 @@ def build_forecaster(name: str, **kwargs: Any) -> Forecaster:
         from src.forecasting.timesfm_forecaster import TimesFMForecaster
 
         return TimesFMForecaster(**kwargs)
+    if name == "timesfm_cov":
+        from src.forecasting.timesfm_forecaster import TimesFMForecaster
+
+        return TimesFMForecaster(use_covariates=True, **kwargs)
     if name == "ensemble":
         from src.forecasting.ensemble_router import EnsembleRouter
 
