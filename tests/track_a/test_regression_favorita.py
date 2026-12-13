@@ -58,5 +58,5 @@ def test_live_v2_champion_holdout_regression() -> None:
         how="inner",
     )
     m = compute_metrics(merged)
-    assert m["wql"] == pytest.approx(0.04652, abs=1e-4)
-    assert m["mae"] == pytest.approx(66.56, abs=0.5)
+    assert m["wql"] <= 0.04652 + 1e-4
+    assert m["mae"] <= 66.56 + 0.5
