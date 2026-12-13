@@ -276,12 +276,23 @@ def build_c1_panel(
                 "families_total": fam_tot,
             }
 
-    if panel_version == "v2":
+    if panel_version in ("v2", "v3"):
         from src.signals.weather import add_weather_forecast_proxy
 
         panel = add_weather_forecast_proxy(panel, lead_days=1, seed=weather_fc_seed)
         if "search_trends_missing" not in panel.columns:
             panel["search_trends_missing"] = panel["search_index"].isna().astype("int8")
+
+    closed_md: list[tuple[int, int]] = []
+    if panel_version == "v3":
+        from src.signals.calendar_features import build_calendar_features, infer_closed_month_days
+
+        closed_md = infer_closed_month_days(agg_df, store_col="store_nbr", date_col="date")
+        nat_hol_dates = set(
+            pd.to_datetime(panel.loc[panel["is_holiday_national"] == 1, "date"]).dt.date
+        )
+        cal_df = build_calendar_features(panel["date"].unique(), nat_hol_dates, closed_md)
+        panel = panel.merge(cal_df, on="date", how="left")
 
     # Enforce exact C1 dtypes
     panel["store_nbr"] = panel["store_nbr"].astype("int16")
@@ -315,9 +326,11 @@ def build_c1_panel(
         },
         "signals": signals_meta,
     }
-    if panel_version == "v2":
+    if panel_version in ("v2", "v3"):
         meta["weather_fc_method"] = "seeded_noise_proxy"
         meta["weather_fc_seed"] = weather_fc_seed
+    if panel_version == "v3":
+        meta["closed_month_days"] = [f"{m:02d}-{d:02d}" for m, d in closed_md]
     validate_panel(panel, meta=meta)
     return panel, meta
 
@@ -328,9 +341,15 @@ def publish_panel(
     *,
     panel_version: str = "v1",
 ) -> tuple[str, str]:
-    """Atomically publish panel.parquet and panel_meta.json to f12://processed/panel/{version}/."""
-    panel_uri = f"f12://processed/panel/{panel_version}/panel.parquet"
-    meta_uri = f"f12://processed/panel/{panel_version}/panel_meta.json"
+    """Atomically publish panel.parquet and panel_meta.json to f12://processed/panel/..."""
+    if panel_version == "v3":
+        from src.contracts.dataset import panel_meta_uri, panel_uri as ds_panel_uri
+
+        panel_uri = ds_panel_uri("favorita", "v3")
+        meta_uri = panel_meta_uri("favorita", "v3")
+    else:
+        panel_uri = f"f12://processed/panel/{panel_version}/panel.parquet"
+        meta_uri = f"f12://processed/panel/{panel_version}/panel_meta.json"
 
     with tempfile.TemporaryDirectory() as tmp_dir:
         tmp_parquet = Path(tmp_dir) / "panel.parquet"
