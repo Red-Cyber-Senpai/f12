@@ -16,6 +16,19 @@ from src.forecasting.base import BaseForecaster
 logger = logging.getLogger(__name__)
 
 
+DEFAULT_COVARIATE_COLS: tuple[str, ...] = (
+    "onpromotion",
+    "is_holiday_national",
+    "is_holiday_regional",
+    "is_holiday_local",
+    "is_payday",
+    "is_workday",
+    "event_flag",
+    "is_closed_future",
+)
+DEFAULT_STATIC_COLS: tuple[str, ...] = ("store_nbr", "family")
+
+
 class TimesFMForecaster(BaseForecaster):
     """Wrapper around Google TimesFM 2.5 (200M PyTorch) for zero-shot forecasting."""
 
@@ -29,6 +42,9 @@ class TimesFMForecaster(BaseForecaster):
         horizon: int = HORIZON,
         batch_size: int = 64,
         device: str = "auto",
+        use_covariates: bool = False,
+        covariate_cols: Sequence[str] | None = None,
+        static_cols: Sequence[str] | None = None,
     ) -> None:
         self.repo_id = repo_id
         self.version = version
@@ -36,6 +52,9 @@ class TimesFMForecaster(BaseForecaster):
         self.horizon = horizon
         self.batch_size = batch_size
         self.device = device
+        self.use_covariates = use_covariates
+        self.covariate_cols = tuple(covariate_cols) if covariate_cols is not None else DEFAULT_COVARIATE_COLS
+        self.static_cols = tuple(static_cols) if static_cols is not None else DEFAULT_STATIC_COLS
         self._model: Any = None
         self._active_device: str | None = None
 
@@ -60,6 +79,7 @@ class TimesFMForecaster(BaseForecaster):
                 force_flip_invariance=True,
                 infer_is_positive=True,
                 fix_quantile_crossing=True,
+                return_backcast=self.use_covariates,
             )
         )
         return model
@@ -106,6 +126,60 @@ class TimesFMForecaster(BaseForecaster):
     def fit(self, panel: pd.DataFrame, train_end: date) -> "TimesFMForecaster":
         """No-op for zero-shot forecaster."""
         return self
+
+    def _build_covariates_for_batch(
+        self,
+        panel: pd.DataFrame,
+        batch_ids: Sequence[str],
+        cutoff_ts: pd.Timestamp,
+        horizon: int,
+        ctx_lengths: Sequence[int],
+    ) -> tuple[dict[str, list[list[float]]], dict[str, list[Any]]]:
+        """Build dynamic numerical covariates (context + horizon) and static categoricals."""
+        end_ts = cutoff_ts + pd.Timedelta(days=horizon)
+        work = panel.copy()
+        work["_date_ts"] = pd.to_datetime(work["date"])
+        work = work[(work["_date_ts"] <= end_ts) & (work["series_id"].isin(batch_ids))].sort_values(
+            ["series_id", "_date_ts"]
+        )
+
+        present_dyn = [c for c in self.covariate_cols if c in work.columns]
+        present_stat = [c for c in self.static_cols if c in work.columns]
+
+        dyn_covs: dict[str, list[list[float]]] = {c: [] for c in present_dyn}
+        stat_covs: dict[str, list[Any]] = {c: [] for c in present_stat}
+
+        grouped = {sid: grp for sid, grp in work.groupby("series_id", sort=False)}
+        for sid, ctx_len in zip(batch_ids, ctx_lengths):
+            grp = grouped.get(sid)
+            if grp is None or grp.empty:
+                for c in present_dyn:
+                    dyn_covs[c].append([0.0] * (ctx_len + horizon))
+                for c in present_stat:
+                    stat_covs[c].append("UNKNOWN")
+                continue
+
+            hist_part = grp[grp["_date_ts"] <= cutoff_ts].tail(ctx_len)
+            fut_part = grp[grp["_date_ts"] > cutoff_ts].head(horizon)
+            for c in present_dyn:
+                h_vals = np.nan_to_num(hist_part[c].to_numpy(dtype=np.float64), nan=0.0).tolist()
+                f_vals = np.nan_to_num(fut_part[c].to_numpy(dtype=np.float64), nan=0.0).tolist()
+                if len(h_vals) < ctx_len:
+                    h_vals = [0.0] * (ctx_len - len(h_vals)) + h_vals
+                if len(f_vals) < horizon:
+                    f_vals = f_vals + [0.0] * (horizon - len(f_vals))
+                dyn_covs[c].append([float(v) for v in (h_vals + f_vals)])
+
+            last_row = hist_part.iloc[-1] if not hist_part.empty else grp.iloc[0]
+            for c in present_stat:
+                val = last_row[c]
+                if isinstance(val, (int, np.integer)):
+                    stat_covs[c].append(int(val))
+                else:
+                    # Integer-encode string categoricals deterministically
+                    stat_covs[c].append(abs(hash(str(val))) % 100000)
+
+        return dyn_covs, stat_covs
 
     def predict(
         self,
@@ -182,6 +256,39 @@ class TimesFMForecaster(BaseForecaster):
             q_all = np.asarray(quantile_forecast, dtype=np.float32)
             # quantile_forecast[..., 1/5/9] correspond to q10/q50/q90
             q_sel = np.stack([q_all[..., 1], q_all[..., 5], q_all[..., 9]], axis=-1)
+
+            if self.use_covariates:
+                batch_ctx_lens = [len(arr) for arr in batch_inputs]
+                dyn_covs, stat_covs = self._build_covariates_for_batch(
+                    panel, batch_ids, cutoff_ts, horizon, batch_ctx_lens
+                )
+                if dyn_covs or stat_covs:
+                    for k, vals in dyn_covs.items():
+                        if len(vals) != len(batch_inputs):
+                            raise ValueError(
+                                f"Covariate '{k}' batch length {len(vals)} != {len(batch_inputs)}"
+                            )
+                        for idx_s, seq in enumerate(vals):
+                            expected_len = len(batch_inputs[idx_s]) + horizon
+                            if len(seq) != expected_len:
+                                raise ValueError(
+                                    f"Covariate '{k}'[{idx_s}] length {len(seq)} != {expected_len}"
+                                )
+                    cov_res = model.forecast_with_covariates(
+                        inputs=[arr.tolist() for arr in batch_inputs],
+                        dynamic_numerical_covariates=dyn_covs or None,
+                        static_categorical_covariates=stat_covs or None,
+                        ridge=1.0,
+                        force_on_cpu=True,
+                    )
+                    xreg_raw = cov_res[0] if isinstance(cov_res, tuple) else cov_res
+                    xreg_np = np.clip(np.asarray(xreg_raw, dtype=np.float32)[:, :horizon], 0.0, None)
+                    raw_tail = mean_np[:, -horizon:]
+                    q_sel = q_sel[:, -horizon:, :]
+                    delta = xreg_np - raw_tail
+                    q_sel = q_sel + delta[..., None]
+                    mean_np = xreg_np
+
             q_sel = np.clip(q_sel, 0.0, None)
             q_sel = np.sort(q_sel, axis=-1)
 
