@@ -138,8 +138,10 @@ class TimesFMForecaster(BaseForecaster):
         """Build dynamic numerical covariates (context + horizon) and static categoricals."""
         end_ts = cutoff_ts + pd.Timedelta(days=horizon)
         work = panel.copy()
+        work["series_id"] = work["series_id"].astype(str)
         work["_date_ts"] = pd.to_datetime(work["date"])
-        work = work[(work["_date_ts"] <= end_ts) & (work["series_id"].isin(batch_ids))].sort_values(
+        batch_id_strs = [str(s) for s in batch_ids]
+        work = work[(work["_date_ts"] <= end_ts) & (work["series_id"].isin(batch_id_strs))].sort_values(
             ["series_id", "_date_ts"]
         )
 
@@ -149,14 +151,14 @@ class TimesFMForecaster(BaseForecaster):
         dyn_covs: dict[str, list[list[float]]] = {c: [] for c in present_dyn}
         stat_covs: dict[str, list[Any]] = {c: [] for c in present_stat}
 
-        grouped = {sid: grp for sid, grp in work.groupby("series_id", sort=False)}
-        for sid, ctx_len in zip(batch_ids, ctx_lengths):
+        grouped = {str(sid): grp for sid, grp in work.groupby("series_id", sort=False, observed=True)}
+        for sid, ctx_len in zip(batch_id_strs, ctx_lengths):
             grp = grouped.get(sid)
             if grp is None or grp.empty:
                 for c in present_dyn:
                     dyn_covs[c].append([0.0] * (ctx_len + horizon))
                 for c in present_stat:
-                    stat_covs[c].append("UNKNOWN")
+                    stat_covs[c].append(0)
                 continue
 
             hist_part = grp[grp["_date_ts"] <= cutoff_ts].tail(ctx_len)
@@ -234,7 +236,7 @@ class TimesFMForecaster(BaseForecaster):
             try:
                 point_forecast, quantile_forecast = model.forecast(
                     horizon=horizon,
-                    inputs=batch_inputs,
+                    inputs=list(batch_inputs),
                 )
             except Exception as exc:
                 if self._active_device != "cpu":
@@ -247,13 +249,14 @@ class TimesFMForecaster(BaseForecaster):
                     self._active_device = "cpu"
                     point_forecast, quantile_forecast = self._model.forecast(
                         horizon=horizon,
-                        inputs=batch_inputs,
+                        inputs=list(batch_inputs),
                     )
                 else:
                     raise
 
-            mean_np = np.clip(np.asarray(point_forecast, dtype=np.float32), 0.0, None)
-            q_all = np.asarray(quantile_forecast, dtype=np.float32)
+            n_real = len(batch_ids)
+            mean_np = np.clip(np.asarray(point_forecast, dtype=np.float32)[:n_real], 0.0, None)
+            q_all = np.asarray(quantile_forecast, dtype=np.float32)[:n_real]
             # quantile_forecast[..., 1/5/9] correspond to q10/q50/q90
             q_sel = np.stack([q_all[..., 1], q_all[..., 5], q_all[..., 9]], axis=-1)
 

@@ -103,6 +103,79 @@ def test_multibatch_covariate_lengths() -> None:
     assert len(preds) == 3 * 28
 
 
+def test_64_series_category_and_timestamp_dtypes() -> None:
+    start = pd.Timestamp("2017-01-01")
+    rows = []
+    for s_idx in range(64):
+        sid = f"{s_idx + 1}__GROCERY I"
+        for d_idx in range(60):
+            rows.append(
+                {
+                    "series_id": sid,
+                    "date": start + pd.Timedelta(days=d_idx),
+                    "store_nbr": s_idx + 1,
+                    "family": "GROCERY I",
+                    "sales": 100.0,
+                    "onpromotion": int(d_idx % 4 == 0),
+                }
+            )
+    panel = pd.DataFrame(rows)
+    panel["series_id"] = panel["series_id"].astype("category")
+    panel["date"] = pd.to_datetime(panel["date"])
+
+    cutoff = date(2017, 2, 1)
+    inf_panel = mask_panel_for_inference(panel, cutoff=cutoff, horizon=28)
+
+    class _InPlacePadMock(_MockTimesFMModel):
+        def forecast(self, horizon: int, inputs: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
+            while len(inputs) < 64:
+                inputs.append(inputs[-1])
+            return super().forecast(horizon, inputs)
+
+    tfm = build_forecaster("timesfm_cov", batch_size=64)
+    tfm._model = _InPlacePadMock()
+    tfm._active_device = "cpu"
+
+    preds = tfm.predict(inf_panel, cutoff=cutoff, horizon=28)
+    validate_forecast_frame(preds)
+    assert len(preds) == 64 * 28
+
+
+def test_65_series_remainder_batch_with_batch_size_64() -> None:
+    start = pd.Timestamp("2017-01-01")
+    rows = []
+    for s_idx in range(65):
+        sid = f"{s_idx + 1}__GROCERY I"
+        for d_idx in range(60):
+            rows.append(
+                {
+                    "series_id": sid,
+                    "date": start + pd.Timedelta(days=d_idx),
+                    "store_nbr": s_idx + 1,
+                    "family": "GROCERY I",
+                    "sales": 100.0,
+                    "onpromotion": int(d_idx % 4 == 0),
+                }
+            )
+    panel = pd.DataFrame(rows)
+    cutoff = date(2017, 2, 1)
+    inf_panel = mask_panel_for_inference(panel, cutoff=cutoff, horizon=28)
+
+    class _InPlacePadMock(_MockTimesFMModel):
+        def forecast(self, horizon: int, inputs: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
+            while len(inputs) < 64:
+                inputs.append(inputs[-1])
+            return super().forecast(horizon, inputs)
+
+    tfm = build_forecaster("timesfm_cov", batch_size=64)
+    tfm._model = _InPlacePadMock()
+    tfm._active_device = "cpu"
+
+    preds = tfm.predict(inf_panel, cutoff=cutoff, horizon=28)
+    validate_forecast_frame(preds)
+    assert len(preds) == 65 * 28
+
+
 def test_build_covariates_exact_length_and_no_empty_dicts() -> None:
     panel = _make_panel(n_days=80)
     cutoff_ts = pd.Timestamp(date(2017, 2, 15))
@@ -159,6 +232,79 @@ def test_multibatch_covariate_lengths() -> None:
     preds = tfm.predict(inf_panel, cutoff=cutoff, horizon=28)
     validate_forecast_frame(preds)
     assert len(preds) == 3 * 28
+
+
+def test_64_series_category_and_timestamp_dtypes() -> None:
+    start = pd.Timestamp("2017-01-01")
+    rows = []
+    for s_idx in range(64):
+        sid = f"{s_idx + 1}__GROCERY I"
+        for d_idx in range(60):
+            rows.append(
+                {
+                    "series_id": sid,
+                    "date": start + pd.Timedelta(days=d_idx),
+                    "store_nbr": s_idx + 1,
+                    "family": "GROCERY I",
+                    "sales": 100.0,
+                    "onpromotion": int(d_idx % 4 == 0),
+                }
+            )
+    panel = pd.DataFrame(rows)
+    panel["series_id"] = panel["series_id"].astype("category")
+    panel["date"] = pd.to_datetime(panel["date"])
+
+    cutoff = date(2017, 2, 1)
+    inf_panel = mask_panel_for_inference(panel, cutoff=cutoff, horizon=28)
+
+    class _InPlacePadMock(_MockTimesFMModel):
+        def forecast(self, horizon: int, inputs: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
+            while len(inputs) < 64:
+                inputs.append(inputs[-1])
+            return super().forecast(horizon, inputs)
+
+    tfm = build_forecaster("timesfm_cov", batch_size=64)
+    tfm._model = _InPlacePadMock()
+    tfm._active_device = "cpu"
+
+    preds = tfm.predict(inf_panel, cutoff=cutoff, horizon=28)
+    validate_forecast_frame(preds)
+    assert len(preds) == 64 * 28
+
+
+def test_65_series_remainder_batch_with_batch_size_64() -> None:
+    start = pd.Timestamp("2017-01-01")
+    rows = []
+    for s_idx in range(65):
+        sid = f"{s_idx + 1}__GROCERY I"
+        for d_idx in range(60):
+            rows.append(
+                {
+                    "series_id": sid,
+                    "date": start + pd.Timedelta(days=d_idx),
+                    "store_nbr": s_idx + 1,
+                    "family": "GROCERY I",
+                    "sales": 100.0,
+                    "onpromotion": int(d_idx % 4 == 0),
+                }
+            )
+    panel = pd.DataFrame(rows)
+    cutoff = date(2017, 2, 1)
+    inf_panel = mask_panel_for_inference(panel, cutoff=cutoff, horizon=28)
+
+    class _InPlacePadMock(_MockTimesFMModel):
+        def forecast(self, horizon: int, inputs: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
+            while len(inputs) < 64:
+                inputs.append(inputs[-1])
+            return super().forecast(horizon, inputs)
+
+    tfm = build_forecaster("timesfm_cov", batch_size=64)
+    tfm._model = _InPlacePadMock()
+    tfm._active_device = "cpu"
+
+    preds = tfm.predict(inf_panel, cutoff=cutoff, horizon=28)
+    validate_forecast_frame(preds)
+    assert len(preds) == 65 * 28
     assert (preds["q10"] <= preds["q50"]).all()
     assert (preds["q50"] <= preds["q90"]).all()
 
@@ -243,6 +389,79 @@ def test_multibatch_covariate_lengths() -> None:
     assert len(preds) == 3 * 28
 
 
+def test_64_series_category_and_timestamp_dtypes() -> None:
+    start = pd.Timestamp("2017-01-01")
+    rows = []
+    for s_idx in range(64):
+        sid = f"{s_idx + 1}__GROCERY I"
+        for d_idx in range(60):
+            rows.append(
+                {
+                    "series_id": sid,
+                    "date": start + pd.Timedelta(days=d_idx),
+                    "store_nbr": s_idx + 1,
+                    "family": "GROCERY I",
+                    "sales": 100.0,
+                    "onpromotion": int(d_idx % 4 == 0),
+                }
+            )
+    panel = pd.DataFrame(rows)
+    panel["series_id"] = panel["series_id"].astype("category")
+    panel["date"] = pd.to_datetime(panel["date"])
+
+    cutoff = date(2017, 2, 1)
+    inf_panel = mask_panel_for_inference(panel, cutoff=cutoff, horizon=28)
+
+    class _InPlacePadMock(_MockTimesFMModel):
+        def forecast(self, horizon: int, inputs: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
+            while len(inputs) < 64:
+                inputs.append(inputs[-1])
+            return super().forecast(horizon, inputs)
+
+    tfm = build_forecaster("timesfm_cov", batch_size=64)
+    tfm._model = _InPlacePadMock()
+    tfm._active_device = "cpu"
+
+    preds = tfm.predict(inf_panel, cutoff=cutoff, horizon=28)
+    validate_forecast_frame(preds)
+    assert len(preds) == 64 * 28
+
+
+def test_65_series_remainder_batch_with_batch_size_64() -> None:
+    start = pd.Timestamp("2017-01-01")
+    rows = []
+    for s_idx in range(65):
+        sid = f"{s_idx + 1}__GROCERY I"
+        for d_idx in range(60):
+            rows.append(
+                {
+                    "series_id": sid,
+                    "date": start + pd.Timedelta(days=d_idx),
+                    "store_nbr": s_idx + 1,
+                    "family": "GROCERY I",
+                    "sales": 100.0,
+                    "onpromotion": int(d_idx % 4 == 0),
+                }
+            )
+    panel = pd.DataFrame(rows)
+    cutoff = date(2017, 2, 1)
+    inf_panel = mask_panel_for_inference(panel, cutoff=cutoff, horizon=28)
+
+    class _InPlacePadMock(_MockTimesFMModel):
+        def forecast(self, horizon: int, inputs: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
+            while len(inputs) < 64:
+                inputs.append(inputs[-1])
+            return super().forecast(horizon, inputs)
+
+    tfm = build_forecaster("timesfm_cov", batch_size=64)
+    tfm._model = _InPlacePadMock()
+    tfm._active_device = "cpu"
+
+    preds = tfm.predict(inf_panel, cutoff=cutoff, horizon=28)
+    validate_forecast_frame(preds)
+    assert len(preds) == 65 * 28
+
+
 def test_build_covariates_exact_length_and_no_empty_dicts() -> None:
     panel = _make_panel(n_days=80)
     cutoff_ts = pd.Timestamp(date(2017, 2, 15))
@@ -299,3 +518,76 @@ def test_multibatch_covariate_lengths() -> None:
     preds = tfm.predict(inf_panel, cutoff=cutoff, horizon=28)
     validate_forecast_frame(preds)
     assert len(preds) == 3 * 28
+
+
+def test_64_series_category_and_timestamp_dtypes() -> None:
+    start = pd.Timestamp("2017-01-01")
+    rows = []
+    for s_idx in range(64):
+        sid = f"{s_idx + 1}__GROCERY I"
+        for d_idx in range(60):
+            rows.append(
+                {
+                    "series_id": sid,
+                    "date": start + pd.Timedelta(days=d_idx),
+                    "store_nbr": s_idx + 1,
+                    "family": "GROCERY I",
+                    "sales": 100.0,
+                    "onpromotion": int(d_idx % 4 == 0),
+                }
+            )
+    panel = pd.DataFrame(rows)
+    panel["series_id"] = panel["series_id"].astype("category")
+    panel["date"] = pd.to_datetime(panel["date"])
+
+    cutoff = date(2017, 2, 1)
+    inf_panel = mask_panel_for_inference(panel, cutoff=cutoff, horizon=28)
+
+    class _InPlacePadMock(_MockTimesFMModel):
+        def forecast(self, horizon: int, inputs: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
+            while len(inputs) < 64:
+                inputs.append(inputs[-1])
+            return super().forecast(horizon, inputs)
+
+    tfm = build_forecaster("timesfm_cov", batch_size=64)
+    tfm._model = _InPlacePadMock()
+    tfm._active_device = "cpu"
+
+    preds = tfm.predict(inf_panel, cutoff=cutoff, horizon=28)
+    validate_forecast_frame(preds)
+    assert len(preds) == 64 * 28
+
+
+def test_65_series_remainder_batch_with_batch_size_64() -> None:
+    start = pd.Timestamp("2017-01-01")
+    rows = []
+    for s_idx in range(65):
+        sid = f"{s_idx + 1}__GROCERY I"
+        for d_idx in range(60):
+            rows.append(
+                {
+                    "series_id": sid,
+                    "date": start + pd.Timedelta(days=d_idx),
+                    "store_nbr": s_idx + 1,
+                    "family": "GROCERY I",
+                    "sales": 100.0,
+                    "onpromotion": int(d_idx % 4 == 0),
+                }
+            )
+    panel = pd.DataFrame(rows)
+    cutoff = date(2017, 2, 1)
+    inf_panel = mask_panel_for_inference(panel, cutoff=cutoff, horizon=28)
+
+    class _InPlacePadMock(_MockTimesFMModel):
+        def forecast(self, horizon: int, inputs: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
+            while len(inputs) < 64:
+                inputs.append(inputs[-1])
+            return super().forecast(horizon, inputs)
+
+    tfm = build_forecaster("timesfm_cov", batch_size=64)
+    tfm._model = _InPlacePadMock()
+    tfm._active_device = "cpu"
+
+    preds = tfm.predict(inf_panel, cutoff=cutoff, horizon=28)
+    validate_forecast_frame(preds)
+    assert len(preds) == 65 * 28
