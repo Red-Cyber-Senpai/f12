@@ -1,4 +1,4 @@
-.PHONY: setup-base setup-ml test test-base api ui integration
+.PHONY: setup-base setup-ml test test-base api ui integration qa
 
 setup-base:
 	pip install -r requirements-base.txt
@@ -20,3 +20,7 @@ ui:
 
 integration:
 	F12_OFFLINE=1 pytest -m "not ml"
+
+qa:
+	OMP_NUM_THREADS=1 PYTHONPATH=. pytest -m "not ml" tests/contracts/ tests/api/ tests/e2e/
+	cd dashboard/frontend && npm run build

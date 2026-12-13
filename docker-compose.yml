@@ -7,9 +7,9 @@ services:
       - "8000:8000"
     environment:
       - F12_OFFLINE=${F12_OFFLINE:-1}
-      - F12_DATA_ROOT=/data
+      - F12_DATA_ROOT=/data/f12_store
     volumes:
-      - ${F12_DATA_ROOT:-./tests/fixtures}:/data:ro
+      - ${F12_DATA_ROOT:-./tests/fixtures}:/data/f12_store:ro
 
   frontend:
     build:

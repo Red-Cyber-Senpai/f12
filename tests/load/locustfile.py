@@ -1,4 +1,4 @@
-"""Locust load test for F12 /api/v1 endpoints (B3.4)."""
+"""Locust load test for F12 v3 multi-dataset /api/v1 endpoints (B6.10)."""
 
 from __future__ import annotations
 
@@ -7,32 +7,32 @@ from locust import HttpUser, between, task
 
 class F12ApiUser(HttpUser):
     wait_time = between(0.1, 0.5)
-    series_id = "1__GROCERY I"
 
     @task(1)
-    def health(self) -> None:
+    def health_and_datasets(self) -> None:
         self.client.get("/api/v1/health")
+        self.client.get("/api/v1/datasets")
 
     @task(2)
-    def series(self) -> None:
-        self.client.get("/api/v1/series")
+    def series_list(self) -> None:
+        self.client.get("/api/v1/series?dataset=favorita")
+        self.client.get("/api/v1/series?dataset=walmart")
 
-    @task(5)
-    def forecast(self) -> None:
-        self.client.get(f"/api/v1/forecast/{self.series_id}?run_id=latest&history_days=90")
-
-    @task(3)
-    def explain_local(self) -> None:
-        self.client.get(f"/api/v1/explain/{self.series_id}")
-
-    @task(1)
-    def models(self) -> None:
-        self.client.get("/api/v1/models")
-
-    @task(1)
-    def drift(self) -> None:
-        self.client.get("/api/v1/monitoring/drift")
+    @task(4)
+    def forecast_multi(self) -> None:
+        self.client.get("/api/v1/forecast/1__GROCERY%20I?dataset=favorita&run_id=latest&history_days=90")
+        self.client.get("/api/v1/forecast/1__1?dataset=walmart&run_id=latest&history_days=90")
 
     @task(2)
-    def signals(self) -> None:
-        self.client.get(f"/api/v1/signals/{self.series_id}?days=90")
+    def monitoring_and_tiers(self) -> None:
+        self.client.get("/api/v1/monitoring/errors?dataset=favorita")
+        self.client.get("/api/v1/monitoring/errors/by-tier?dataset=favorita")
+
+    @task(2)
+    def explain_and_inventory(self) -> None:
+        self.client.get("/api/v1/explain/1__GROCERY%20I?dataset=favorita")
+        self.client.get("/api/v1/inventory/summary?dataset=favorita")
+
+    @task(1)
+    def signals_compare(self) -> None:
+        self.client.get("/api/v1/signals/compare")

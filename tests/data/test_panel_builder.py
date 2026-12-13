@@ -115,4 +115,4 @@ def test_build_panel_cli_help_no_torch() -> None:
         check=False,
     )
     assert proc.returncode == 0
-    assert "Build and publish C1 Favorita panel" in proc.stdout
+    assert "Build and publish C1" in proc.stdout

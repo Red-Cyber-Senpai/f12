@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -42,6 +43,20 @@ from src.contracts.api import (
     SourceContribution,
     TierErrorItem,
 )
+
+
+_CACHE_LOCK = threading.RLock()
+_JSON_CACHE: dict[tuple[str, int, int, tuple[str, str]], Any] = {}
+
+
+def _read_json_cached(uri: str) -> Any:
+    path = storage.resolve(uri)
+    st = path.stat()
+    key = (str(path), st.st_mtime_ns, st.st_size, _env_key())
+    with _CACHE_LOCK:
+        if key not in _JSON_CACHE:
+            _JSON_CACHE[key] = json.loads(path.read_text(encoding="utf-8"))
+        return _JSON_CACHE[key]
 
 
 def _env_key() -> tuple[str, str]:
@@ -141,6 +156,28 @@ def list_series(
     dataset: str = "favorita",
 ) -> list[SeriesItem]:
     spec = get_spec(dataset)
+    # Fast path: derive series list from compact cached forecasts.parquet (avoids reading multi-million-row panel.parquet)
+    latest_uri = resolve_dataset_uri(
+        dataset,
+        predictions_latest_uri(dataset),
+        "f12://predictions/LATEST.json",
+    )
+    if storage.exists(latest_uri):
+        latest = _read_json_cached(latest_uri)
+        f_df = _load_forecasts_cached(latest["forecasts_uri"], _env_key())
+        sids = sorted(f_df["series_id"].astype(str).unique().tolist())
+        items: list[SeriesItem] = []
+        for sid in sids:
+            parts = sid.split("__", 1)
+            s_nbr = int(parts[0]) if parts[0].isdigit() else 0
+            fam = parts[1] if len(parts) > 1 else ""
+            if store_nbr is not None and s_nbr != store_nbr:
+                continue
+            if family is not None and fam != family:
+                continue
+            items.append(SeriesItem(series_id=sid, store_nbr=s_nbr, family=fam))
+        return items
+
     df = _load_panel_cached(dataset, _env_key())
     fam_col = "family" if "family" in df.columns else spec.static_cols[1]
     meta = df[["series_id", "store_nbr", fam_col]].drop_duplicates()
