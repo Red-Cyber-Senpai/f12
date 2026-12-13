@@ -12,6 +12,7 @@ import pandas as pd
 from src.contracts.forecasting import Forecaster, HORIZON, validate_forecast_frame
 from src.evaluation.metrics import compute_metrics
 from src.forecasting.base import BaseForecaster
+from src.forecasting.postprocess import apply_closed_days
 from src.forecasting.features import (
     FEATURE_SIGNAL_SOURCE,
     SIGNAL_SOURCES,
@@ -410,6 +411,7 @@ class CovariateResidualAdapter(BaseForecaster):
                 "mean": mean_col.astype(np.float32),
             }
         )
+        out = apply_closed_days(out, panel)
         validate_forecast_frame(out)
         return out
 

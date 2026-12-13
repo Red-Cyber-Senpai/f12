@@ -67,7 +67,7 @@ def run_p2_experiments(
     skip_ablation: bool = False,
 ) -> pd.DataFrame:
     """Run Phase 2 rolling-origin experiments using cached Phase 1 C3 forecasts."""
-    panel_path = resolve_uri(f"f12://processed/panel/{panel_version}/panel.parquet")
+    panel_path = _resolve_panel_path(panel_version)
     panel = pd.read_parquet(panel_path)
     panel["_date"] = pd.to_datetime(panel["date"]).dt.date
 
@@ -89,13 +89,16 @@ def run_p2_experiments(
     cached: dict[str, dict[date, pd.DataFrame]] = {
         m: {} for m in ("timesfm", "chronos_bolt", "lgbm_quantile")
     }
+    from src.forecasting.postprocess import apply_closed_days
+
+    raw_no_tmp = panel.drop(columns=["_date"])
     for m_name in cached:
         for c_date in cutoff_list:
             pq = p1_root / m_name / f"{c_date.isoformat()}.parquet"
             df = pd.read_parquet(pq)
             if series_ids is not None:
                 df = df[df["series_id"].isin(series_ids)].copy()
-            cached[m_name][c_date] = df
+            cached[m_name][c_date] = apply_closed_days(df, raw_no_tmp)
 
     fold_rows: list[dict[str, Any]] = []
     oos_ensemble_history: list[pd.DataFrame] = []
@@ -210,6 +213,15 @@ def run_p2_experiments(
     return summary_df
 
 
+def _resolve_panel_path(panel_version: str) -> Path:
+    p = resolve_uri(f"f12://processed/panel/{panel_version}/panel.parquet")
+    if not p.exists():
+        alt = resolve_uri(f"f12://processed/panel/favorita/{panel_version}/panel.parquet")
+        if alt.exists():
+            return alt
+    return p
+
+
 def _parse_cutoffs(cutoffs_arg: str | None) -> list[date] | None:
     if cutoffs_arg is None:
         return None
@@ -229,7 +241,7 @@ def run_p2_adapter_v2(
     max_series: int | None = None,
 ) -> pd.DataFrame:
     """Run strictly causal nested walk-forward evaluation for CovariateResidualAdapter(mode='v2')."""
-    panel_path = resolve_uri(f"f12://processed/panel/{panel_version}/panel.parquet")
+    panel_path = _resolve_panel_path(panel_version)
     panel = pd.read_parquet(panel_path)
     panel["_date"] = pd.to_datetime(panel["date"]).dt.date
 
@@ -245,13 +257,16 @@ def run_p2_adapter_v2(
     out_dir.mkdir(parents=True, exist_ok=True)
 
     cached: dict[str, dict[date, pd.DataFrame]] = {m: {} for m in ("timesfm", "chronos_bolt")}
+    from src.forecasting.postprocess import apply_closed_days
+
+    raw_no_tmp = panel.drop(columns=["_date"])
     for m_name in cached:
         for c_date in cutoff_list:
             pq = p1_root / m_name / f"{c_date.isoformat()}.parquet"
             df = pd.read_parquet(pq)
             if series_ids is not None:
                 df = df[df["series_id"].isin(series_ids)].copy()
-            cached[m_name][c_date] = df
+            cached[m_name][c_date] = apply_closed_days(df, raw_no_tmp)
 
     fold_rows: list[dict[str, Any]] = []
     oos_adap_hist: dict[str, list[pd.DataFrame]] = {"timesfm": [], "chronos_bolt": []}
@@ -329,7 +344,7 @@ def run_p4_ensemble_v2(
     max_series: int | None = None,
 ) -> pd.DataFrame:
     """Run causal nested walk-forward evaluation for Sparse EnsembleRouter v2."""
-    panel_path = resolve_uri(f"f12://processed/panel/{panel_version}/panel.parquet")
+    panel_path = _resolve_panel_path(panel_version)
     panel = pd.read_parquet(panel_path)
     panel["_date"] = pd.to_datetime(panel["date"]).dt.date
 
