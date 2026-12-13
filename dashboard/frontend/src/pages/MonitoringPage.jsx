@@ -3,10 +3,14 @@ import {
   getAdaptationEvents,
   getDriftReport,
   getErrorSummary,
+  getErrorsByFold,
+  getErrorsByLevel,
+  getErrorsByTier,
   getReplaySummary,
   getWorstSeriesErrors,
 } from "../api/client";
 import ErrorDrilldown from "../components/ErrorDrilldown";
+import TierBreakdown from "../components/TierBreakdown";
 
 const SHOCK_BADGE = {
   none: "bg-slate-700 text-slate-300",
@@ -20,6 +24,9 @@ export default function MonitoringPage() {
   const [worst, setWorst] = useState([]);
   const [events, setEvents] = useState([]);
   const [replay, setReplay] = useState(null);
+  const [byTier, setByTier] = useState(null);
+  const [byLevel, setByLevel] = useState(null);
+  const [byFold, setByFold] = useState(null);
 
   useEffect(() => {
     getDriftReport().then(setDrift).catch(() => setDrift(null));
@@ -27,6 +34,9 @@ export default function MonitoringPage() {
     getWorstSeriesErrors(15).then(setWorst).catch(() => setWorst([]));
     getAdaptationEvents(50).then(setEvents).catch(() => setEvents([]));
     getReplaySummary().then(setReplay).catch(() => setReplay(null));
+    getErrorsByTier().then(setByTier).catch(() => setByTier(null));
+    getErrorsByLevel().then(setByLevel).catch(() => setByLevel(null));
+    getErrorsByFold().then(setByFold).catch(() => setByFold(null));
   }, []);
 
   return (
@@ -123,6 +133,8 @@ export default function MonitoringPage() {
       </div>
 
       <ErrorDrilldown rows={worst} />
+
+      <TierBreakdown byTier={byTier} byLevel={byLevel} byFold={byFold} />
 
       <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
         <h3 className="mb-3 text-sm font-semibold text-slate-200">Adaptation Decisions</h3>

@@ -12,6 +12,8 @@ from src.contracts.api import (
     ForecastResponse,
     GlobalExplainResponse,
     HealthResponse,
+    MonitoringErrorsByLevelResponse,
+    MonitoringErrorsByTierResponse,
     SeriesItem,
 )
 from src.api.services import storage_reader
@@ -99,6 +101,30 @@ def monitoring_drift(as_of: str | None = Query(default=None)) -> dict[str, Any]:
         return storage_reader.get_drift_report(as_of=as_of)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/monitoring/errors/by-tier", response_model=MonitoringErrorsByTierResponse)
+def monitoring_errors_by_tier(dataset: str = Query(default="favorita")) -> MonitoringErrorsByTierResponse:
+    try:
+        return storage_reader.get_errors_by_tier(dataset=dataset)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/monitoring/errors/by-level", response_model=MonitoringErrorsByLevelResponse)
+def monitoring_errors_by_level(dataset: str = Query(default="favorita")) -> MonitoringErrorsByLevelResponse:
+    try:
+        return storage_reader.get_errors_by_level(dataset=dataset)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/monitoring/errors/by-fold")
+def monitoring_errors_by_fold(
+    dataset: str = Query(default="favorita"),
+    model: str = Query(default="ensemble_v2"),
+) -> dict[str, Any]:
+    return storage_reader.get_errors_by_fold(dataset=dataset, model=model)
 
 
 @router.get("/monitoring/errors/worst")

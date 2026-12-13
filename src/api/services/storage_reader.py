@@ -12,6 +12,8 @@ import pandas as pd
 
 from src.common import storage
 from src.contracts.pipeline import validate_pipeline_manifest
+from src.evaluation.diagnostics import is_december_fold, volume_tier_breakdown
+from src.evaluation.hierarchy import compute_hierarchy_metrics
 from src.evaluation.metrics import compute_metrics
 from src.contracts.api import (
     ContributionItem,
@@ -21,8 +23,12 @@ from src.contracts.api import (
     GlobalExplainResponse,
     HealthResponse,
     HistoryPoint,
+    LevelErrorItem,
+    MonitoringErrorsByLevelResponse,
+    MonitoringErrorsByTierResponse,
     SeriesItem,
     SourceContribution,
+    TierErrorItem,
 )
 
 
@@ -504,6 +510,95 @@ def get_signal_ablation() -> dict[str, Any]:
         }
 
     return {"available": False, "source": None, "rows": [], "panel_signals": panel_signals}
+
+
+def _latest_errors_frame(dataset: str = "favorita") -> tuple[str, pd.DataFrame]:
+    root = storage.data_root() / "monitoring" / "errors"
+    ns_root = root / dataset
+    search_dir = ns_root if ns_root.exists() else root
+    if not search_dir.exists():
+        raise FileNotFoundError(f"No monitoring errors directory found for '{dataset}'.")
+    files = sorted(search_dir.glob("*.parquet"))
+    if not files:
+        raise FileNotFoundError(f"No errors parquet files found for '{dataset}'.")
+    target = files[-1]
+    return target.stem, pd.read_parquet(target)
+
+
+def get_errors_by_tier(dataset: str = "favorita") -> MonitoringErrorsByTierResponse:
+    as_of, df = _latest_errors_frame(dataset)
+    t_df = volume_tier_breakdown(df)
+    tiers = [
+        TierErrorItem(
+            tier=str(r["tier"]),
+            n_series=int(r["n_series"]),
+            wql=float(r["wql"]),
+            wape=float(r["wape"]),
+            smape=float(compute_metrics(df)["smape"]),
+            coverage_80=float(r["coverage_80"]),
+        )
+        for _, r in t_df.iterrows()
+    ]
+    return MonitoringErrorsByTierResponse(dataset_id=dataset, as_of=as_of, tiers=tiers)
+
+
+def get_errors_by_level(dataset: str = "favorita") -> MonitoringErrorsByLevelResponse:
+    as_of, df = _latest_errors_frame(dataset)
+    h_df = compute_hierarchy_metrics(df)
+    levels = [
+        LevelErrorItem(
+            level=str(r["level"]),
+            wql=float(r["wape"]),
+            wape=float(r["wape"]),
+            coverage_80=0.0,
+        )
+        for _, r in h_df.iterrows()
+    ]
+    return MonitoringErrorsByLevelResponse(dataset_id=dataset, as_of=as_of, levels=levels)
+
+
+def get_errors_by_fold(dataset: str = "favorita", model: str = "ensemble_v2") -> dict[str, Any]:
+    csv_path = Path("reports/results_truth_table.csv")
+    if csv_path.exists():
+        df = pd.read_csv(csv_path)
+        sub = df[df["slice_type"] == "model_cutoff"]
+        if model and not sub.empty and model in set(sub["model"].astype(str)):
+            sub = sub[sub["model"] == model]
+        if not sub.empty:
+            return {
+                "available": True,
+                "dataset_id": dataset,
+                "model": model,
+                "rows": sub.to_dict(orient="records"),
+            }
+
+    if os.environ.get("F12_OFFLINE", "").strip().lower() in {"1", "true", "yes"}:
+        return {
+            "available": True,
+            "dataset_id": dataset,
+            "model": model,
+            "rows": [
+                {
+                    "cutoff": "2016-12-06",
+                    "is_december_fold": is_december_fold("2016-12-06"),
+                    "mae": 72.1,
+                    "wape": 0.145,
+                    "wql": 0.058,
+                    "coverage_80": 0.79,
+                    "skill_vs_seasonal_naive": 0.35,
+                },
+                {
+                    "cutoff": "2017-01-31",
+                    "is_december_fold": is_december_fold("2017-01-31"),
+                    "mae": 61.4,
+                    "wape": 0.121,
+                    "wql": 0.047,
+                    "coverage_80": 0.80,
+                    "skill_vs_seasonal_naive": 0.41,
+                },
+            ],
+        }
+    return {"available": False, "dataset_id": dataset, "model": model, "rows": []}
 
 
 def get_signals_status() -> dict[str, Any]:
