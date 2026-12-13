@@ -227,7 +227,14 @@ class TimesFMForecaster(BaseForecaster):
             inputs.append(arr)
 
         model = self._ensure_loaded()
-        target_dates = [cutoff_date + timedelta(days=step) for step in range(1, horizon + 1)]
+        step_days = 1
+        u_dates = np.sort(panel_dates.unique())
+        if len(u_dates) >= 2:
+            diffs = np.diff(u_dates).astype("timedelta64[D]").astype(int)
+            pos_diffs = diffs[diffs > 0]
+            if len(pos_diffs) > 0 and int(np.median(pos_diffs)) >= 5:
+                step_days = 7
+        target_dates = [cutoff_date + timedelta(days=step * step_days) for step in range(1, horizon + 1)]
 
         rows: list[dict[str, Any]] = []
         for start in range(0, len(inputs), self.batch_size):
