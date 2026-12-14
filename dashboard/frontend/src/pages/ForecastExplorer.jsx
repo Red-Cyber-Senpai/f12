@@ -75,19 +75,19 @@ export default function ForecastExplorer({
           onSelectSeries={onSelectSeries}
         />
         {data && (
-          <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400">
+          <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-400">
             {seriesErr?.volume_class && (
               <StatusBadge status="ok" label={`${seriesErr.volume_class} volume`} />
             )}
             <span>
-              Model: <strong className="text-slate-200">{data.model_version}</strong>
+              Model: <strong className="text-zinc-200">{data.model_version}</strong>
             </span>
             <span>
-              Cutoff: <strong className="text-slate-200">{data.cutoff}</strong>
+              Cutoff: <strong className="text-zinc-200">{data.cutoff}</strong>
             </span>
             <span>
               Horizon:{" "}
-              <strong className="text-slate-200">
+              <strong className="text-zinc-200">
                 {formatHorizonLabel(data.forecast?.length, datasetSpec?.freq || "D")}
               </strong>
             </span>
@@ -98,7 +98,7 @@ export default function ForecastExplorer({
       {selectionPayload && <MetricStrip metricPayload={selectionPayload} />}
 
       {loading && (
-        <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
+        <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-6">
           <Skeleton rows={4} />
         </div>
       )}

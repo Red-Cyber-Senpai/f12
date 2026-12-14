@@ -19,7 +19,7 @@ export default function ChartFrame({
     return (
       <div
         data-testid="chart-root"
-        className={`flex ${heightClass} w-full items-center justify-center rounded-lg border border-slate-800 bg-slate-900/50 p-4 text-sm text-slate-400`}
+        className={`f12-surface flex ${heightClass} w-full items-center justify-center rounded-xl p-4 text-sm text-zinc-400`}
       >
         Loading chart...
       </div>
@@ -30,7 +30,7 @@ export default function ChartFrame({
     return (
       <div
         data-testid="chart-root"
-        className={`flex ${heightClass} w-full items-center justify-center rounded-lg border border-amber-800/60 bg-amber-950/30 p-4 text-sm text-amber-300`}
+        className={`flex ${heightClass} w-full items-center justify-center rounded-xl border border-amber-800/60 bg-amber-950/30 p-4 text-sm text-amber-300 backdrop-blur-md`}
       >
         {error}
       </div>
@@ -41,7 +41,7 @@ export default function ChartFrame({
     return (
       <div
         data-testid="chart-root"
-        className={`flex ${heightClass} w-full items-center justify-center rounded-lg border border-slate-800 bg-slate-900/50 p-4 text-sm text-slate-400`}
+        className={`f12-surface flex ${heightClass} w-full items-center justify-center rounded-xl p-4 text-sm text-zinc-400`}
       >
         {emptyMessage}
       </div>
@@ -54,10 +54,10 @@ export default function ChartFrame({
       tabIndex={0}
       role="region"
       aria-label={summary || title || "Time series chart"}
-      className={`${heightClass} min-w-0 max-w-full overflow-hidden w-full rounded-lg border border-slate-800 bg-slate-900/50 p-4 focus:outline-none focus:ring-2 focus:ring-sky-500/60`}
+      className={`f12-surface ${heightClass} min-w-0 max-w-full overflow-hidden w-full rounded-xl p-4 focus:outline-none focus:ring-2 focus:ring-amber-400/60`}
     >
       {title && (
-        <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-300">
+        <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-300">
           {title}
         </h4>
       )}

@@ -4,19 +4,19 @@
  */
 
 export const CHART_COLORS = {
-  actual: "#e2e8f0",
-  forecast: "#38bdf8",
-  bandFill: "#38bdf8",
-  bandOpacity: 0.2,
-  cutoff: "#f59e0b",
-  forecastZoneFill: "#38bdf8",
+  actual: "#FAFAFA",
+  forecast: "#F59E0B",
+  bandFill: "#F59E0B",
+  bandOpacity: 0.22,
+  cutoff: "#A1A1AA",
+  forecastZoneFill: "#F59E0B",
   forecastZoneOpacity: 0.05,
-  grid: "#1e293b",
-  axisTick: "#94a3b8",
-  cursor: "#475569",
-  tooltipBg: "#0f172a",
-  tooltipBorder: "#334155",
-  tooltipText: "#f8fafc",
+  grid: "rgba(255, 255, 255, 0.07)",
+  axisTick: "#A1A1AA",
+  cursor: "#A1A1AA",
+  tooltipBg: "rgba(17, 17, 19, 0.94)",
+  tooltipBorder: "rgba(255, 255, 255, 0.14)",
+  tooltipText: "#FAFAFA",
 };
 
 export const CHART_STROKES = {

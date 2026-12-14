@@ -4,7 +4,7 @@ export function Skeleton({ rows = 3, className = "" }) {
   return (
     <div role="status" className={`space-y-2 ${className}`} aria-busy="true" aria-label="Loading">
       {Array.from({ length: rows }).map((_, i) => (
-        <div key={i} className="h-4 w-full rounded bg-slate-800/80" />
+        <div key={i} className="h-4 w-full rounded bg-zinc-800/80" />
       ))}
     </div>
   );
@@ -12,14 +12,14 @@ export function Skeleton({ rows = 3, className = "" }) {
 
 export function EmptyState({ title = "No data available", reason, actionLabel, onAction }) {
   return (
-    <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-6 text-center">
-      <div className="text-sm font-medium text-slate-200">{title}</div>
-      {reason && <div className="mt-1 text-xs text-slate-400">{reason}</div>}
+    <div className="rounded-lg border border-zinc-800 bg-zinc-900/60 p-6 text-center">
+      <div className="text-sm font-medium text-zinc-200">{title}</div>
+      {reason && <div className="mt-1 text-xs text-zinc-400">{reason}</div>}
       {actionLabel && onAction && (
         <button
           type="button"
           onClick={onAction}
-          className="mt-3 rounded border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+          className="mt-3 rounded border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700"
         >
           {actionLabel}
         </button>

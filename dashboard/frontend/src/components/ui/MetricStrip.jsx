@@ -1,4 +1,5 @@
 import React from "react";
+import { motion } from "framer-motion";
 import MetricCard from "./MetricCard";
 
 const METRIC_META = {
@@ -13,12 +14,26 @@ const METRIC_META = {
   interval_width: { label: "Mean Width", formula: "mean(q90 - q10)" },
 };
 
+const containerVariants = {
+  hidden: {},
+  visible: {
+    transition: {
+      staggerChildren: 0.04,
+    },
+  },
+};
+
 export default function MetricStrip({ metricPayload }) {
   if (!metricPayload || !metricPayload.metrics) return null;
   const { scope, metrics } = metricPayload;
 
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+    <motion.div
+      variants={containerVariants}
+      initial="hidden"
+      animate="visible"
+      className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5"
+    >
       {Object.entries(metrics).map(([key, entry]) => {
         const meta = METRIC_META[key] || { label: key.toUpperCase() };
         return (
@@ -31,6 +46,6 @@ export default function MetricStrip({ metricPayload }) {
           />
         );
       })}
-    </div>
+    </motion.div>
   );
 }

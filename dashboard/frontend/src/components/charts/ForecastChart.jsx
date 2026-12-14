@@ -38,6 +38,16 @@ export default function ForecastChart({ chartModel, loading = false, error = nul
       summary={summary}
     >
       <ComposedChart data={points} margin={{ top: 24, right: 20, left: 0, bottom: 0 }}>
+        <defs>
+          <linearGradient id="f12-band-gradient" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={CHART_COLORS.bandFill} stopOpacity={0.22} />
+            <stop offset="100%" stopColor={CHART_COLORS.bandFill} stopOpacity={0.04} />
+          </linearGradient>
+          <linearGradient id="f12-zone-gradient" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={CHART_COLORS.forecastZoneFill} stopOpacity={0.07} />
+            <stop offset="100%" stopColor={CHART_COLORS.forecastZoneFill} stopOpacity={0.01} />
+          </linearGradient>
+        </defs>
         <CartesianGrid strokeDasharray={CHART_STROKES.gridDash} stroke={CHART_COLORS.grid} />
         <XAxis
           dataKey="date"
@@ -54,8 +64,8 @@ export default function ForecastChart({ chartModel, loading = false, error = nul
           <ReferenceArea
             x1={cutoff}
             x2={lastDate}
-            fill={CHART_COLORS.forecastZoneFill}
-            fillOpacity={CHART_COLORS.forecastZoneOpacity}
+            fill="url(#f12-zone-gradient)"
+            fillOpacity={1}
           />
         )}
         {cutoff && (
@@ -70,8 +80,8 @@ export default function ForecastChart({ chartModel, loading = false, error = nul
           type="monotone"
           dataKey="bandRange"
           stroke="none"
-          fill={CHART_COLORS.bandFill}
-          fillOpacity={CHART_COLORS.bandOpacity}
+          fill="url(#f12-band-gradient)"
+          fillOpacity={1}
           activeDot={false}
           name="P10–P90 Band"
         />
@@ -90,7 +100,7 @@ export default function ForecastChart({ chartModel, loading = false, error = nul
           stroke={CHART_COLORS.forecast}
           strokeWidth={CHART_STROKES.forecastWidth}
           dot={false}
-          activeDot={{ r: 4, fill: CHART_COLORS.forecast, stroke: CHART_COLORS.tooltipBg }}
+          activeDot={{ r: 4, fill: CHART_COLORS.forecast, stroke: "#09090B", strokeWidth: 2 }}
           name="Forecast P50"
         />
       </ComposedChart>

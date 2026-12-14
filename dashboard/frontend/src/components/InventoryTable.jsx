@@ -20,9 +20,9 @@ export default function InventoryTable({ items = [], selectedSeries, onSelectSer
   };
 
   return (
-    <div className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-900/50">
-      <table className="w-full text-left text-xs text-slate-300">
-        <thead className="border-b border-slate-800 bg-slate-900 text-slate-400">
+    <div className="overflow-x-auto rounded-lg border border-zinc-800 bg-zinc-900/50">
+      <table className="w-full text-left text-xs text-zinc-300">
+        <thead className="border-b border-zinc-800 bg-zinc-900 text-zinc-400">
           <tr>
             <th className="cursor-pointer px-4 py-3" onClick={() => toggleSort("series_id")}>
               Series ID
@@ -38,19 +38,19 @@ export default function InventoryTable({ items = [], selectedSeries, onSelectSer
             </th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-slate-800">
+        <tbody className="divide-y divide-zinc-800">
           {sorted.map((it) => (
             <tr
               key={it.series_id}
               onClick={() => onSelectSeries(it.series_id)}
-              className={`cursor-pointer hover:bg-slate-800/50 ${
-                selectedSeries === it.series_id ? "bg-sky-950/40" : ""
+              className={`cursor-pointer hover:bg-zinc-800/50 ${
+                selectedSeries === it.series_id ? "bg-amber-950/40" : ""
               }`}
             >
-              <td className="px-4 py-2.5 font-mono text-slate-100">{it.series_id}</td>
+              <td className="px-4 py-2.5 font-mono text-zinc-100">{it.series_id}</td>
               <td className="px-4 py-2.5 font-mono">{it.reorder_point.toFixed(1)}</td>
               <td className="px-4 py-2.5 font-mono">{it.safety_stock.toFixed(1)}</td>
-              <td className="px-4 py-2.5 font-mono text-sky-300">{it.order_qty.toFixed(1)}</td>
+              <td className="px-4 py-2.5 font-mono text-amber-300">{it.order_qty.toFixed(1)}</td>
             </tr>
           ))}
         </tbody>

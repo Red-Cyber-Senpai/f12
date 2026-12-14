@@ -76,21 +76,21 @@ export default function SignalsPage({ dataset = "favorita", seriesList, selected
         />
       </FilterBar>
 
-      <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
-        <h3 className="mb-3 text-sm font-semibold text-slate-200">
+      <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-4">
+        <h3 className="mb-3 text-sm font-semibold text-zinc-200">
           Signal Coverage & Freshness {status?.date_max ? `(Panel max: ${status.date_max})` : ""}
         </h3>
         {!status || (status.signals || []).length === 0 ? (
-          <p className="text-xs text-slate-400">No signal coverage metadata available.</p>
+          <p className="text-xs text-zinc-400">No signal coverage metadata available.</p>
         ) : (
           <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3">
             {status.signals.map((s) => (
               <div
                 key={s.source}
-                className="rounded border border-slate-800 bg-slate-950/60 p-3 text-xs"
+                className="rounded border border-zinc-800 bg-zinc-950/60 p-3 text-xs"
               >
                 <div className="flex items-center justify-between">
-                  <span className="font-medium text-slate-200">{s.source}</span>
+                  <span className="font-medium text-zinc-200">{s.source}</span>
                   <span
                     className={`rounded px-2 py-0.5 text-[10px] font-medium ${
                       s.stale
@@ -101,10 +101,10 @@ export default function SignalsPage({ dataset = "favorita", seriesList, selected
                     {s.stale ? "stale" : "fresh"}
                   </span>
                 </div>
-                <p className="mt-1 text-slate-400">
-                  Coverage: <strong className="text-slate-200">{s.coverage_pct.toFixed(1)}%</strong>
+                <p className="mt-1 text-zinc-400">
+                  Coverage: <strong className="text-zinc-200">{s.coverage_pct.toFixed(1)}%</strong>
                 </p>
-                <p className="text-slate-400">Last date: {s.last_date || "—"}</p>
+                <p className="text-zinc-400">Last date: {s.last_date || "—"}</p>
               </div>
             ))}
           </div>
@@ -120,14 +120,14 @@ export default function SignalsPage({ dataset = "favorita", seriesList, selected
         </div>
       )}
 
-      <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
+      <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-slate-200">
+          <h3 className="text-sm font-semibold text-zinc-200">
             Signal Ablation (ΔWQL with 95% Bootstrap CIs)
           </h3>
           <div className="flex flex-wrap gap-2 text-[11px]">
             {ablation?.panel_signals?.search_trends?.families_total && (
-              <span className="rounded bg-slate-800 px-2 py-0.5 text-slate-300">
+              <span className="rounded bg-zinc-800 px-2 py-0.5 text-zinc-300">
                 Trends: {ablation.panel_signals.search_trends.families_covered} /{" "}
                 {ablation.panel_signals.search_trends.families_total} families
               </span>
@@ -140,11 +140,11 @@ export default function SignalsPage({ dataset = "favorita", seriesList, selected
           </div>
         </div>
         {!ablation?.available ? (
-          <p className="text-xs text-slate-400">Awaiting signal ablation CI artifact.</p>
+          <p className="text-xs text-zinc-400">Awaiting signal ablation CI artifact.</p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs text-slate-300">
-              <thead className="border-b border-slate-800 text-slate-400">
+            <table className="w-full text-left text-xs text-zinc-300">
+              <thead className="border-b border-zinc-800 text-zinc-400">
                 <tr>
                   <th className="py-2 pr-4">Dropped Source</th>
                   <th className="py-2 pr-4">ΔWQL</th>
@@ -153,12 +153,12 @@ export default function SignalsPage({ dataset = "favorita", seriesList, selected
                   <th className="py-2">Significance</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800">
+              <tbody className="divide-y divide-zinc-800">
                 {(ablation.rows || []).map((r) => (
                   <tr key={r.dropped_source}>
-                    <td className="py-2 pr-4 font-mono text-slate-100">{r.dropped_source}</td>
+                    <td className="py-2 pr-4 font-mono text-zinc-100">{r.dropped_source}</td>
                     <td className="py-2 pr-4 font-mono">{Number(r.delta_wql).toFixed(4)}</td>
-                    <td className="py-2 pr-4 font-mono text-slate-400">
+                    <td className="py-2 pr-4 font-mono text-zinc-400">
                       [{Number(r.delta_wql_ci_low).toFixed(4)}, {Number(r.delta_wql_ci_high).toFixed(4)}]
                     </td>
                     <td className="py-2 pr-4 font-mono">{Number(r.delta_mae ?? 0).toFixed(2)}</td>
@@ -167,7 +167,7 @@ export default function SignalsPage({ dataset = "favorita", seriesList, selected
                         className={`rounded px-2 py-0.5 text-[10px] font-medium ${
                           r.significant
                             ? "bg-emerald-500/20 text-emerald-300"
-                            : "bg-slate-700 text-slate-300"
+                            : "bg-zinc-700 text-zinc-300"
                         }`}
                       >
                         {r.significant ? "Significant" : "Noise (CI crosses 0)"}
@@ -182,8 +182,8 @@ export default function SignalsPage({ dataset = "favorita", seriesList, selected
       </div>
 
       {compare?.datasets && (
-        <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
-          <h3 className="mb-3 text-sm font-semibold text-slate-200">
+        <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-4">
+          <h3 className="mb-3 text-sm font-semibold text-zinc-200">
             Cross-Dataset Signal Evidence (Favorita vs. Walmart)
           </h3>
           <div className="grid gap-6 md:grid-cols-2">
@@ -192,33 +192,33 @@ export default function SignalsPage({ dataset = "favorita", seriesList, selected
               const shares = Object.entries(ds?.shap_source_shares || {});
               const rows = ds?.ablation?.rows || [];
               return (
-                <div key={dsName} className="space-y-3 rounded border border-slate-800 bg-slate-950/50 p-3">
+                <div key={dsName} className="space-y-3 rounded border border-zinc-800 bg-zinc-950/50 p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-semibold uppercase tracking-wider text-sky-300">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-amber-300">
                       {dsName}
                     </span>
-                    <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300">
+                    <span className="rounded bg-zinc-800 px-2 py-0.5 text-[10px] text-zinc-300">
                       {dsName === "favorita"
                         ? ds?.panel_signals?.weather_fc_method || "seeded_noise_proxy"
                         : "exog: past_observed"}
                     </span>
                   </div>
                   {rows.length === 0 ? (
-                    <p className="text-xs text-slate-400">Awaiting {dsName} ablation artifact.</p>
+                    <p className="text-xs text-zinc-400">Awaiting {dsName} ablation artifact.</p>
                   ) : (
                     <div className="space-y-1 text-xs">
                       {rows.map((r) => (
                         <div key={r.dropped_source} className="flex items-center justify-between">
-                          <span className="font-mono text-slate-300">{r.dropped_source}</span>
+                          <span className="font-mono text-zinc-300">{r.dropped_source}</span>
                           <div className="flex items-center gap-2">
-                            <span className="font-mono text-slate-200">
+                            <span className="font-mono text-zinc-200">
                               ΔWQL {Number(r.delta_wql).toFixed(4)}
                             </span>
                             <span
                               className={`rounded px-1.5 py-0.5 text-[10px] ${
                                 r.significant
                                   ? "bg-emerald-500/20 text-emerald-300"
-                                  : "bg-slate-700 text-slate-300"
+                                  : "bg-zinc-700 text-zinc-300"
                               }`}
                             >
                               {r.significant ? "Significant" : "Noise"}
@@ -229,13 +229,13 @@ export default function SignalsPage({ dataset = "favorita", seriesList, selected
                     </div>
                   )}
                   {shares.length > 0 && (
-                    <div className="border-t border-slate-800 pt-2">
-                      <p className="mb-1 text-[11px] font-medium text-slate-400">SHAP Source Shares</p>
+                    <div className="border-t border-zinc-800 pt-2">
+                      <p className="mb-1 text-[11px] font-medium text-zinc-400">SHAP Source Shares</p>
                       <div className="space-y-1 text-xs">
                         {shares.map(([src, val]) => (
                           <div key={src} className="flex items-center justify-between">
-                            <span className="text-slate-300">{src}</span>
-                            <span className="font-mono text-sky-400">{(Number(val) * 100).toFixed(1)}%</span>
+                            <span className="text-zinc-300">{src}</span>
+                            <span className="font-mono text-amber-400">{(Number(val) * 100).toFixed(1)}%</span>
                           </div>
                         ))}
                       </div>

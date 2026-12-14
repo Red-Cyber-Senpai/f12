@@ -29,29 +29,29 @@ export default function TimeSeriesTooltip({ active, payload, label, freq = "D", 
         borderColor: CHART_COLORS.tooltipBorder,
         color: CHART_COLORS.tooltipText,
       }}
-      className="rounded border px-3 py-2 text-xs shadow-lg"
+      className="rounded-xl border px-3.5 py-2.5 text-xs shadow-2xl backdrop-blur-md tabular-nums"
     >
-      <div className="mb-1 font-semibold text-slate-200">{displayDate}</div>
+      <div className="mb-1 font-semibold text-zinc-100">{displayDate}</div>
       {hasActual && (
         <div className="flex items-center justify-between gap-4">
-          <span className="text-slate-400">Actual:</span>
-          <span className="font-mono text-slate-100">
+          <span className="text-zinc-400">Actual:</span>
+          <span className="font-mono text-zinc-100">
             {fmtNum(point.actual)} {unit}
           </span>
         </div>
       )}
       {hasForecast && (
         <div className="flex items-center justify-between gap-4">
-          <span className="text-sky-400">Forecast (P50):</span>
-          <span className="font-mono text-sky-300">
+          <span className="text-amber-400">Forecast (P50):</span>
+          <span className="font-mono text-amber-300">
             {fmtNum(point.q50)} {unit}
           </span>
         </div>
       )}
       {hasBand && (
         <div className="flex items-center justify-between gap-4">
-          <span className="text-slate-400">Interval [P10–P90]:</span>
-          <span className="font-mono text-slate-300">
+          <span className="text-zinc-400">Interval [P10–P90]:</span>
+          <span className="font-mono text-zinc-300">
             [{fmtNum(point.q10)} – {fmtNum(point.q90)}] {unit}
           </span>
         </div>
@@ -59,8 +59,8 @@ export default function TimeSeriesTooltip({ active, payload, label, freq = "D", 
       {!hasActual && !hasForecast &&
         payload.map((entry) => (
           <div key={entry.dataKey} className="flex items-center justify-between gap-4">
-            <span className="text-slate-400">{entry.name || entry.dataKey}:</span>
-            <span className="font-mono text-slate-100">
+            <span className="text-zinc-400">{entry.name || entry.dataKey}:</span>
+            <span className="font-mono text-zinc-100">
               {fmtNum(entry.value)} {unit}
             </span>
           </div>

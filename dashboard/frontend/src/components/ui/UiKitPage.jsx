@@ -26,7 +26,7 @@ export default function UiKitPage() {
 
   return (
     <div className="space-y-6 p-6">
-      <h1 className="text-xl font-semibold text-slate-100">F12 v4 UI Kit</h1>
+      <h1 className="text-xl font-semibold text-zinc-100">F12 v4 UI Kit</h1>
 
       <FilterBar>
         <DatasetSwitch dataset={ds} onChange={setDs} />
@@ -54,7 +54,7 @@ export default function UiKitPage() {
       />
 
       <div className="grid gap-4 md:grid-cols-3">
-        <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
+        <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-4">
           <Skeleton rows={3} />
         </div>
         <EmptyState title="No ablation" reason="Run ablation script" actionLabel="Refresh" onAction={() => {}} />

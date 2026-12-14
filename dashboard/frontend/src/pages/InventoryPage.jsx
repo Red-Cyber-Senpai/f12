@@ -74,23 +74,23 @@ export default function InventoryPage({ dataset = "favorita", datasetSpec, selec
 
   return (
     <div className="space-y-4">
-      <div className="rounded-lg border border-amber-800/50 bg-amber-950/20 px-4 py-3 text-xs text-amber-200">
+      <div className="inline-flex items-center rounded-full border border-zinc-800 bg-zinc-900/80 px-3 py-1.5 text-xs text-zinc-300">
         What-if simulation ({dataset}): On-hand stock is assumed from default periods-of-cover since
         the dataset contains no live inventory balances. Adjust service level and lead time below.
       </div>
 
       <FilterBar className="gap-6 text-xs">
         <div className="flex items-center gap-2">
-          <span className="text-slate-400">Service Level:</span>
+          <span className="text-zinc-400">Service Level:</span>
           {[0.9, 0.95, 0.99].map((lvl) => (
             <button
               key={lvl}
               type="button"
               onClick={() => setServiceLevel(lvl)}
-              className={`rounded px-2.5 py-1 font-medium ${
+              className={`rounded-md px-2.5 py-1 transition-colors ${
                 serviceLevel === lvl
-                  ? "bg-sky-700 text-white"
-                  : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                  ? "bg-white font-semibold text-zinc-950"
+                  : "bg-zinc-800 font-medium text-zinc-300 hover:bg-zinc-700"
               }`}
             >
               {(lvl * 100).toFixed(0)}%
@@ -98,9 +98,9 @@ export default function InventoryPage({ dataset = "favorita", datasetSpec, selec
           ))}
         </div>
 
-        <label className="flex items-center gap-3 text-slate-300">
-          <span className="text-slate-400">
-            Lead Time: <strong className="tabular-nums text-slate-100">{Math.min(leadTimeDays, maxLead)}{unit}</strong>
+        <label className="flex items-center gap-3 text-zinc-300">
+          <span className="text-zinc-400">
+            Lead Time: <strong className="tabular-nums text-zinc-100">{Math.min(leadTimeDays, maxLead)}{unit}</strong>
           </span>
           <input
             type="range"
@@ -108,7 +108,7 @@ export default function InventoryPage({ dataset = "favorita", datasetSpec, selec
             max={maxLead}
             value={Math.min(leadTimeDays, maxLead)}
             onChange={(e) => setLeadTimeDays(Number(e.target.value))}
-            className="accent-sky-500"
+            className="accent-amber-500"
           />
         </label>
       </FilterBar>
@@ -116,7 +116,7 @@ export default function InventoryPage({ dataset = "favorita", datasetSpec, selec
       {kpiPayload && <MetricStrip metricPayload={kpiPayload} />}
 
       {loading && (
-        <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
+        <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-6">
           <Skeleton rows={4} />
         </div>
       )}
@@ -136,7 +136,7 @@ export default function InventoryPage({ dataset = "favorita", datasetSpec, selec
                   type="button"
                   onClick={() => onSelectSeries(v)}
                   className={`font-mono text-left hover:underline ${
-                    v === selectedSeries ? "font-semibold text-sky-400" : "text-slate-200"
+                    v === selectedSeries ? "font-semibold text-amber-400" : "text-zinc-200"
                   }`}
                 >
                   {v}
@@ -153,7 +153,7 @@ export default function InventoryPage({ dataset = "favorita", datasetSpec, selec
 
       {forecastData && (
         <div className="space-y-2">
-          <h3 className="text-sm font-semibold text-slate-200">
+          <h3 className="text-sm font-semibold text-zinc-200">
             Forecast Fan: {selectedSeries}
           </h3>
           <ForecastChart chartModel={normalizeForecastResponse(forecastData, datasetSpec)} />

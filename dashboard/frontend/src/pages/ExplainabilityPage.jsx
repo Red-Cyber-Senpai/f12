@@ -43,8 +43,8 @@ export default function ExplainabilityPage({ dataset = "favorita", seriesList, s
       {error && <ErrorState detail={error} />}
 
       <div className="grid gap-6 md:grid-cols-2">
-        <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
-          <h3 className="mb-3 text-sm font-semibold text-slate-200">
+        <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-4">
+          <h3 className="mb-3 text-sm font-semibold text-zinc-200">
             Global Signal Source Share
           </h3>
           {!globalExp ? (
@@ -53,8 +53,8 @@ export default function ExplainabilityPage({ dataset = "favorita", seriesList, s
             <div className="space-y-2">
               {globalExp.by_source.map((s) => (
                 <div key={s.signal_source} className="flex items-center justify-between text-xs">
-                  <span className="text-slate-300">{s.signal_source}</span>
-                  <span className="font-mono text-sky-400">{(s.share * 100).toFixed(1)}%</span>
+                  <span className="text-zinc-300">{s.signal_source}</span>
+                  <span className="font-mono text-amber-400">{(s.share * 100).toFixed(1)}%</span>
                 </div>
               ))}
             </div>
@@ -70,7 +70,7 @@ export default function ExplainabilityPage({ dataset = "favorita", seriesList, s
             date={localExp.date}
           />
         ) : (
-          <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4 text-xs text-slate-400">
+          <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-4 text-xs text-zinc-400">
             No local explanation for selected series.
           </div>
         )}
