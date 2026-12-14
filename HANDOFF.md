@@ -86,3 +86,18 @@
 
 ## v3 Final QA Status
 - `F12_OFFLINE=1 make qa` (contracts + API + E2E + frontend Vite build): **Green**.
+
+
+## v4 Final QA Status (Track B)
+
+- **Tag Trail:** `v4-baseline` → `v4-p1` → `contracts-v4` → `v4-p2` → `v4-p3` → `v4-p4`
+- **Verification Counts:**
+  - `PATH="$PWD/.venv/bin:$PATH" F12_OFFLINE=1 make qa`: **55 passed** (contracts, API, E2E) + Vite build (`642 modules transformed`, 0 errors).
+  - `PATH="$PWD/.venv/bin:$PATH" F12_OFFLINE=1 make audit`: **18 rows** in `reports/v4_artifact_matrix.csv` (`ok=6/18` offline, explicit `unavailable`/`not_applicable` reasons).
+  - `gitleaks`: **0** findings.
+- **§8 Acceptance Checklist (Track B):**
+  - [x] Shared chart layer (`ForecastChart` / `ChartFrame` / `TimeSeriesTooltip`) with zero `FanChart`/`syncId` remnants.
+  - [x] `MetricRegistry` + `MetricPayload` + `AvailabilityEnvelope` (zero hardcoded report literals in API/UI).
+  - [x] Design tokens (`tokens.css`), UI primitives, and `?view=ui-kit` + `docs/UI_REVIEW.md`.
+  - [x] Code-split routes (`React.lazy` + `Suspense`) reducing initial JS bundle by ~67%.
+  - [ ] `J7.5` Joint sign-off with Dev A (`A7.5`/`A7.6`).

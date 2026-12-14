@@ -1,15 +1,17 @@
-import React, { useEffect, useState } from "react";
+import React, { Suspense, lazy, useEffect, useState } from "react";
 import { getDatasets, getHealth, getSeries } from "./api/client";
 import AppShell from "./components/ui/AppShell";
 import DatasetSwitch from "./components/ui/DatasetSwitch";
+import { Skeleton } from "./components/ui/StateViews";
 import StatusBadge from "./components/ui/StatusBadge";
-import UiKitPage from "./components/ui/UiKitPage";
-import ExplainabilityPage from "./pages/ExplainabilityPage";
-import ForecastExplorer from "./pages/ForecastExplorer";
-import InventoryPage from "./pages/InventoryPage";
-import ModelsPage from "./pages/ModelsPage";
-import MonitoringPage from "./pages/MonitoringPage";
-import SignalsPage from "./pages/SignalsPage";
+
+const UiKitPage = lazy(() => import("./components/ui/UiKitPage"));
+const ExplainabilityPage = lazy(() => import("./pages/ExplainabilityPage"));
+const ForecastExplorer = lazy(() => import("./pages/ForecastExplorer"));
+const InventoryPage = lazy(() => import("./pages/InventoryPage"));
+const ModelsPage = lazy(() => import("./pages/ModelsPage"));
+const MonitoringPage = lazy(() => import("./pages/MonitoringPage"));
+const SignalsPage = lazy(() => import("./pages/SignalsPage"));
 
 const TABS = [
   { id: "forecast", label: "Forecast Explorer" },
@@ -27,7 +29,11 @@ function getInitialParam(key, fallback) {
 
 export default function App() {
   if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("view") === "ui-kit") {
-    return <UiKitPage />;
+    return (
+      <Suspense fallback={<div className="p-6"><Skeleton rows={5} /></div>}>
+        <UiKitPage />
+      </Suspense>
+    );
   }
 
   const [activeTab, setActiveTab] = useState(() => getInitialParam("tab", "forecast"));
@@ -99,41 +105,43 @@ export default function App() {
       onSelectNav={setActiveTab}
       headerRight={headerRight}
     >
-      {activeTab === "forecast" && (
-        <ForecastExplorer
-          dataset={dataset}
-          datasetSpec={activeSpec}
-          seriesList={seriesList}
-          selectedSeries={selectedSeries}
-          onSelectSeries={setSelectedSeries}
-        />
-      )}
-      {activeTab === "explain" && (
-        <ExplainabilityPage
-          dataset={dataset}
-          seriesList={seriesList}
-          selectedSeries={selectedSeries}
-          onSelectSeries={setSelectedSeries}
-        />
-      )}
-      {activeTab === "signals" && (
-        <SignalsPage
-          dataset={dataset}
-          seriesList={seriesList}
-          selectedSeries={selectedSeries}
-          onSelectSeries={setSelectedSeries}
-        />
-      )}
-      {activeTab === "models" && <ModelsPage dataset={dataset} />}
-      {activeTab === "monitoring" && <MonitoringPage dataset={dataset} />}
-      {activeTab === "inventory" && (
-        <InventoryPage
-          dataset={dataset}
-          datasetSpec={activeSpec}
-          selectedSeries={selectedSeries}
-          onSelectSeries={setSelectedSeries}
-        />
-      )}
+      <Suspense fallback={<div className="rounded-lg border border-slate-800 bg-slate-900/50 p-6"><Skeleton rows={5} /></div>}>
+        {activeTab === "forecast" && (
+          <ForecastExplorer
+            dataset={dataset}
+            datasetSpec={activeSpec}
+            seriesList={seriesList}
+            selectedSeries={selectedSeries}
+            onSelectSeries={setSelectedSeries}
+          />
+        )}
+        {activeTab === "explain" && (
+          <ExplainabilityPage
+            dataset={dataset}
+            seriesList={seriesList}
+            selectedSeries={selectedSeries}
+            onSelectSeries={setSelectedSeries}
+          />
+        )}
+        {activeTab === "signals" && (
+          <SignalsPage
+            dataset={dataset}
+            seriesList={seriesList}
+            selectedSeries={selectedSeries}
+            onSelectSeries={setSelectedSeries}
+          />
+        )}
+        {activeTab === "models" && <ModelsPage dataset={dataset} />}
+        {activeTab === "monitoring" && <MonitoringPage dataset={dataset} />}
+        {activeTab === "inventory" && (
+          <InventoryPage
+            dataset={dataset}
+            datasetSpec={activeSpec}
+            selectedSeries={selectedSeries}
+            onSelectSeries={setSelectedSeries}
+          />
+        )}
+      </Suspense>
     </AppShell>
   );
 }
