@@ -89,7 +89,7 @@ export default function InventoryPage({ dataset = "favorita", datasetSpec, selec
               onClick={() => setServiceLevel(lvl)}
               className={`rounded px-2.5 py-1 font-medium ${
                 serviceLevel === lvl
-                  ? "bg-sky-600 text-white"
+                  ? "bg-sky-700 text-white"
                   : "bg-slate-800 text-slate-300 hover:bg-slate-700"
               }`}
             >

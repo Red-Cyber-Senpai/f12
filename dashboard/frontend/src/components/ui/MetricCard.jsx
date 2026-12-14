@@ -25,13 +25,13 @@ export default function MetricCard({
       className={`rounded-lg border p-3.5 ${
         isOk
           ? "border-slate-800 bg-slate-900/60"
-          : "border-slate-800/70 bg-slate-900/30 opacity-80"
+          : "border-slate-800/70 bg-slate-900/40"
       }`}
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-medium text-slate-400">{label}</span>
+        <span className="text-xs font-medium text-slate-300">{label}</span>
         {scope && (
-          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
+          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-200">
             {scope}
           </span>
         )}
@@ -46,7 +46,7 @@ export default function MetricCard({
             )}
           </div>
         ) : (
-          <div className="text-xs text-slate-400">
+          <div className="text-xs text-slate-300">
             {entry?.reason || (status === "not_applicable" ? "Not applicable" : "Unavailable")}
           </div>
         )}

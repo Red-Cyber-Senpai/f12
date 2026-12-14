@@ -31,7 +31,10 @@ export default function DataTable({ columns = [], rows = [], initialSortKey = nu
   };
 
   return (
-    <div className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-900/50">
+    <div
+      tabIndex={0}
+      className="max-w-full overflow-x-auto rounded-lg border border-slate-800 bg-slate-900/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60"
+    >
       <table className="w-full border-collapse text-left text-xs">
         <thead className="sticky top-0 bg-slate-900 text-slate-400">
           <tr className="border-b border-slate-800">

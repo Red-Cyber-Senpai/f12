@@ -54,7 +54,7 @@ export default function ChartFrame({
       tabIndex={0}
       role="region"
       aria-label={summary || title || "Time series chart"}
-      className={`${heightClass} w-full rounded-lg border border-slate-800 bg-slate-900/50 p-4 focus:outline-none focus:ring-2 focus:ring-sky-500/60`}
+      className={`${heightClass} min-w-0 max-w-full overflow-hidden w-full rounded-lg border border-slate-800 bg-slate-900/50 p-4 focus:outline-none focus:ring-2 focus:ring-sky-500/60`}
     >
       {title && (
         <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-300">
