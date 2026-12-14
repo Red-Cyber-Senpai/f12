@@ -3,185 +3,127 @@ import {
   getAdaptationEvents,
   getDriftReport,
   getErrorSummary,
-  getErrorsByFold,
-  getErrorsByLevel,
-  getErrorsByTier,
-  getReplaySummary,
   getWorstSeriesErrors,
 } from "../api/client";
-import ErrorDrilldown from "../components/ErrorDrilldown";
-import TierBreakdown from "../components/TierBreakdown";
-
-const SHOCK_BADGE = {
-  none: "bg-slate-700 text-slate-300",
-  transient: "bg-amber-500/20 text-amber-300",
-  persistent: "bg-rose-500/20 text-rose-300",
-};
+import DataTable from "../components/ui/DataTable";
+import MetricStrip from "../components/ui/MetricStrip";
+import { EmptyState, ErrorState, Skeleton } from "../components/ui/StateViews";
+import StatusBadge from "../components/ui/StatusBadge";
 
 export default function MonitoringPage({ dataset = "favorita" }) {
   const [drift, setDrift] = useState(null);
   const [errors, setErrors] = useState(null);
   const [worst, setWorst] = useState([]);
   const [events, setEvents] = useState([]);
-  const [replay, setReplay] = useState(null);
-  const [byTier, setByTier] = useState(null);
-  const [byLevel, setByLevel] = useState(null);
-  const [byFold, setByFold] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [reloadTick, setReloadTick] = useState(0);
 
   useEffect(() => {
-    getDriftReport(undefined, dataset).then(setDrift).catch(() => setDrift(null));
-    getErrorSummary(undefined, dataset).then(setErrors).catch(() => setErrors(null));
-    getWorstSeriesErrors(15, dataset).then(setWorst).catch(() => setWorst([]));
-    getAdaptationEvents(50, dataset).then(setEvents).catch(() => setEvents([]));
-    getReplaySummary(dataset).then(setReplay).catch(() => setReplay(null));
-    getErrorsByTier(dataset).then(setByTier).catch(() => setByTier(null));
-    getErrorsByLevel(dataset).then(setByLevel).catch(() => setByLevel(null));
-    getErrorsByFold(dataset).then(setByFold).catch(() => setByFold(null));
-  }, [dataset]);
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    Promise.all([
+      getErrorSummary(undefined, dataset).catch(() => null),
+      getDriftReport(undefined, dataset).catch(() => null),
+      getWorstSeriesErrors(15, dataset).catch(() => []),
+      getAdaptationEvents(50, dataset).catch(() => []),
+    ])
+      .then(([errRes, driftRes, worstRes, evRes]) => {
+        if (cancelled) return;
+        setErrors(errRes);
+        setDrift(driftRes);
+        setWorst(worstRes || []);
+        setEvents(evRes || []);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err.message || "Failed to load monitoring data.");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [dataset, reloadTick]);
+
+  if (loading) {
+    return (
+      <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
+        <Skeleton rows={5} />
+      </div>
+    );
+  }
+
+  if (error) {
+    return <ErrorState detail={error} onRetry={() => setReloadTick((t) => t + 1)} />;
+  }
 
   return (
     <div className="space-y-6">
-      <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-4">
-        <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
-          <p className="text-xs text-slate-400">WQL</p>
-          <p className="mt-1 font-mono text-xl font-semibold text-sky-400">
-            {errors ? errors.mean_wql.toFixed(4) : "—"}
-          </p>
-        </div>
-        <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
-          <p className="text-xs text-slate-400">WAPE</p>
-          <p className="mt-1 font-mono text-xl font-semibold text-slate-100">
-            {errors?.wape !== null && errors?.wape !== undefined
-              ? `${(errors.wape * 100).toFixed(1)}%`
-              : "—"}
-          </p>
-        </div>
-        <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
-          <p className="text-xs text-slate-400">sMAPE</p>
-          <p className="mt-1 font-mono text-xl font-semibold text-slate-100">
-            {errors?.smape !== null && errors?.smape !== undefined
-              ? `${(errors.smape * 100).toFixed(1)}%`
-              : "—"}
-          </p>
-        </div>
-        <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
-          <p className="text-xs text-slate-400">80% Coverage</p>
-          <p className="mt-1 font-mono text-xl font-semibold text-emerald-300">
-            {errors ? `${(errors.coverage_80 * 100).toFixed(1)}%` : "—"}
-          </p>
-        </div>
-      </div>
+      {errors?.metric_payload ? (
+        <MetricStrip metricPayload={errors.metric_payload} />
+      ) : (
+        <EmptyState title="No monitoring metrics" reason={`No error summary available for ${dataset}.`} />
+      )}
 
-      <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
-        <h3 className="mb-2 text-sm font-semibold text-slate-200">Latest Drift Report</h3>
-        {!drift ? (
-          <p className="text-xs text-slate-400">No drift report available.</p>
-        ) : (
-          <div className="flex flex-wrap items-center gap-4 text-xs text-slate-300">
-            <span>As of: <strong className="text-slate-100">{drift.as_of}</strong></span>
-            <span>
-              Trigger:{" "}
-              <strong className={drift.trigger ? "text-amber-400" : "text-emerald-400"}>
-                {drift.trigger ? `YES (${drift.trigger_reason})` : "No"}
-              </strong>
-            </span>
-            <span>Share drifting: {(Number(drift.share_series_drifting) * 100).toFixed(1)}%</span>
-            <span
-              className={`rounded px-2 py-0.5 text-[11px] font-medium ${
-                SHOCK_BADGE[drift.shock_class || "none"] || SHOCK_BADGE.none
-              }`}
-            >
-              shock: {drift.shock_class || "none"}
-            </span>
-            <span className="text-slate-400">
-              Persistence windows: <strong className="text-slate-200">{drift.persistence_windows ?? 0}</strong>
-            </span>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
+          <div className="mb-3 flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-slate-200">Latest Drift Report</h3>
+            {drift?.shock_regime && (
+              <StatusBadge
+                status={drift.shock_regime === "none" ? "ok" : drift.shock_regime === "transient" ? "stale" : "rejected"}
+                label={drift.shock_regime}
+              />
+            )}
           </div>
-        )}
-      </div>
+          {drift ? (
+            <div className="space-y-1 text-xs text-slate-300 tabular-nums">
+              <div>As-of: <strong className="text-slate-100">{drift.as_of}</strong></div>
+              <div>Alert: <strong className="text-slate-100">{String(drift.alert)}</strong></div>
+              {drift.psi != null && <div>PSI: <strong className="text-slate-100">{Number(drift.psi).toFixed(4)}</strong></div>}
+            </div>
+          ) : (
+            <EmptyState title="No drift report" reason={`No drift report found for ${dataset}.`} />
+          )}
+        </div>
 
-      <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
-        <h3 className="mb-3 text-sm font-semibold text-slate-200">
-          Static vs Tier-1 vs Two-Tier Replay Comparison
-        </h3>
-        {!replay?.available ? (
-          <p className="text-xs text-slate-400">Awaiting replay summary artifact.</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs text-slate-300">
-              <thead className="border-b border-slate-800 text-slate-400">
-                <tr>
-                  <th className="py-2 pr-4">Policy</th>
-                  <th className="py-2 pr-4">Overall WQL</th>
-                  <th className="py-2 pr-4">Post-Earthquake WQL</th>
-                  <th className="py-2">Coverage 80%</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800">
-                {(replay.rows || []).map((r, i) => (
-                  <tr key={r.policy || i}>
-                    <td className="py-2 pr-4 font-mono text-slate-100">{r.policy}</td>
-                    <td className="py-2 pr-4 font-mono">{Number(r.overall_wql ?? r.mean_wql ?? 0).toFixed(4)}</td>
-                    <td className="py-2 pr-4 font-mono">{Number(r.post_eq_wql ?? 0).toFixed(4)}</td>
-                    <td className="py-2 font-mono">{(Number(r.coverage_80 ?? 0) * 100).toFixed(1)}%</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      <ErrorDrilldown rows={worst} />
-
-      <TierBreakdown byTier={byTier} byLevel={byLevel} byFold={byFold} />
-
-      <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
-        <h3 className="mb-3 text-sm font-semibold text-slate-200">Adaptation Decisions</h3>
-        {events.length === 0 ? (
-          <p className="text-xs text-slate-400">No adaptation decisions recorded.</p>
-        ) : (
-          <div className="space-y-2">
-            {events.map((ev) => (
-              <div
-                key={ev.decision_id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs"
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-slate-200">{ev.decision_id}</span>
-                  <span className="text-slate-400">({ev.as_of} · {ev.strategy})</span>
-                  {ev.tier && (
-                    <span
-                      className={`rounded px-2 py-0.5 text-[10px] font-medium ${
-                        ev.tier === 1
-                          ? "bg-sky-500/20 text-sky-300"
-                          : "bg-purple-500/20 text-purple-300"
-                      }`}
-                    >
-                      Tier {ev.tier} · {ev.action || ev.strategy}
-                    </span>
-                  )}
-                  {ev.rollback_of && (
-                    <span className="rounded bg-rose-500/20 px-2 py-0.5 font-mono text-[10px] text-rose-300">
-                      rollback_of: {ev.rollback_of}
-                    </span>
-                  )}
+        <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
+          <h3 className="mb-3 text-sm font-semibold text-slate-200">Adaptation Events</h3>
+          {events.length === 0 ? (
+            <EmptyState title="No adaptation events" reason="No decisions recorded yet." />
+          ) : (
+            <div className="max-h-56 space-y-2 overflow-y-auto text-xs">
+              {events.slice(0, 10).map((ev) => (
+                <div key={ev.decision_id} className="flex items-center justify-between gap-2 rounded border border-slate-800/80 bg-slate-950/40 px-3 py-2">
+                  <div>
+                    <div className="font-medium text-slate-200">{ev.strategy}</div>
+                    <div className="text-[11px] text-slate-400">{ev.as_of} · {ev.reason}</div>
+                  </div>
+                  <StatusBadge status={ev.promoted ? "promoted" : "rejected"} label={ev.promoted ? "promoted" : "rejected"} />
                 </div>
-                <div className="flex items-center gap-3">
-                  <span className="text-slate-400">{ev.reason}</span>
-                  <span
-                    className={`rounded px-2 py-0.5 text-[11px] font-medium ${
-                      ev.promoted
-                        ? "bg-emerald-500/20 text-emerald-300"
-                        : "bg-slate-700 text-slate-300"
-                    }`}
-                  >
-                    {ev.promoted ? "promoted" : "rejected"}
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="space-y-2">
+        <h3 className="text-sm font-semibold text-slate-200">Worst-N Series Error Drilldown</h3>
+        {worst.length === 0 ? (
+          <EmptyState title="No series error drilldown" reason={`No series errors available for ${dataset}.`} />
+        ) : (
+          <DataTable
+            initialSortKey="wql"
+            columns={[
+              { key: "series_id", label: "Series" },
+              { key: "wql", label: "WQL", align: "right", render: (v) => Number(v).toFixed(4) },
+              { key: "mae", label: "MAE", align: "right", render: (v) => Number(v).toFixed(2) },
+              { key: "coverage_80", label: "Cov80", align: "right", render: (v) => `${(Number(v) * 100).toFixed(1)}%` },
+            ]}
+            rows={worst.map((r) => ({ ...r, id: r.series_id }))}
+          />
         )}
       </div>
     </div>

@@ -4,18 +4,24 @@ import ForecastChart from "../components/charts/ForecastChart";
 import { formatHorizonLabel } from "../components/charts/chartTheme";
 import { normalizeForecastResponse } from "../components/charts/normalizeForecastResponse";
 import SeriesPicker from "../components/SeriesPicker";
+import DataTable from "../components/ui/DataTable";
+import FilterBar from "../components/ui/FilterBar";
+import MetricStrip from "../components/ui/MetricStrip";
+import { EmptyState, ErrorState, Skeleton } from "../components/ui/StateViews";
+import StatusBadge from "../components/ui/StatusBadge";
 
-const VOL_BADGE = {
-  low: { label: "Low Volume", cls: "bg-slate-700 text-slate-200" },
-  medium: { label: "Medium Volume", cls: "bg-sky-500/20 text-sky-300" },
-  high: { label: "High Volume", cls: "bg-emerald-500/20 text-emerald-300" },
-};
-
-export default function ForecastExplorer({ dataset = "favorita", datasetSpec, seriesList, selectedSeries, onSelectSeries }) {
+export default function ForecastExplorer({
+  dataset = "favorita",
+  datasetSpec,
+  seriesList,
+  selectedSeries,
+  onSelectSeries,
+}) {
   const [data, setData] = useState(null);
   const [seriesErr, setSeriesErr] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [reloadTick, setReloadTick] = useState(0);
 
   useEffect(() => {
     if (!selectedSeries) return;
@@ -46,40 +52,32 @@ export default function ForecastExplorer({ dataset = "favorita", datasetSpec, se
     return () => {
       cancelled = true;
     };
-  }, [selectedSeries, dataset]);
+  }, [selectedSeries, dataset, datasetSpec?.freq, reloadTick]);
+
+  const selectionPayload = seriesErr
+    ? {
+        scope: "selection",
+        dataset,
+        metrics: {
+          wape: { value: seriesErr.wape, unit: "%", status: seriesErr.wape != null ? "ok" : "unavailable" },
+          wql: { value: seriesErr.wql, unit: "ratio", status: seriesErr.wql != null ? "ok" : "unavailable" },
+          mae: { value: seriesErr.mae, unit: "units", status: seriesErr.mae != null ? "ok" : "unavailable" },
+        },
+      }
+    : null;
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <FilterBar className="justify-between">
         <SeriesPicker
           seriesList={seriesList}
           selectedSeries={selectedSeries}
           onSelectSeries={onSelectSeries}
         />
         {data && (
-          <div className="flex flex-wrap items-center gap-4 text-xs text-slate-400">
-            {seriesErr && (
-              <>
-                <span
-                  className={`rounded px-2 py-0.5 text-[11px] font-medium ${
-                    (VOL_BADGE[seriesErr.volume_class] || VOL_BADGE.low).cls
-                  }`}
-                >
-                  {(VOL_BADGE[seriesErr.volume_class] || VOL_BADGE.low).label}
-                </span>
-                <span
-                  title="MAE alone misleads across scales (e.g. a 0–19 unit low-volume series vs a 500-unit series). WAPE and WQL normalize error by realized demand."
-                  className="cursor-help underline decoration-dotted"
-                >
-                  WAPE: <strong className="text-sky-300">{(seriesErr.wape * 100).toFixed(1)}%</strong>
-                </span>
-                <span>
-                  WQL: <strong className="text-slate-200">{seriesErr.wql.toFixed(4)}</strong>
-                </span>
-                <span>
-                  MAE: <strong className="text-slate-200">{seriesErr.mae.toFixed(2)}</strong>
-                </span>
-              </>
+          <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400">
+            {seriesErr?.volume_class && (
+              <StatusBadge status="ok" label={`${seriesErr.volume_class} volume`} />
             )}
             <span>
               Model: <strong className="text-slate-200">{data.model_version}</strong>
@@ -90,25 +88,40 @@ export default function ForecastExplorer({ dataset = "favorita", datasetSpec, se
             <span>
               Horizon:{" "}
               <strong className="text-slate-200">
-                {formatHorizonLabel(data.forecast.length, datasetSpec?.freq || "D")}
+                {formatHorizonLabel(data.forecast?.length, datasetSpec?.freq || "D")}
               </strong>
             </span>
           </div>
         )}
-      </div>
+      </FilterBar>
+
+      {selectionPayload && <MetricStrip metricPayload={selectionPayload} />}
 
       {loading && (
-        <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-6 text-sm text-slate-400">
-          Loading forecast...
+        <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
+          <Skeleton rows={4} />
         </div>
       )}
-      {error && (
-        <div className="rounded-lg border border-amber-800/60 bg-amber-950/30 p-4 text-sm text-amber-300">
-          {error}
-        </div>
+      {error && <ErrorState detail={error} onRetry={() => setReloadTick((t) => t + 1)} />}
+      {!loading && !error && !data && (
+        <EmptyState title="No forecast selected" reason="Select a series to view its forecast." />
       )}
       {!loading && !error && data && (
-        <ForecastChart chartModel={normalizeForecastResponse(data, datasetSpec)} />
+        <>
+          <ForecastChart chartModel={normalizeForecastResponse(data, datasetSpec)} />
+          {Array.isArray(data.forecast) && data.forecast.length > 0 && (
+            <DataTable
+              initialSortKey="date"
+              columns={[
+                { key: "date", label: "Date" },
+                { key: "q10", label: "P10", align: "right", render: (v) => Number(v).toFixed(2) },
+                { key: "q50", label: "P50", align: "right", render: (v) => Number(v).toFixed(2) },
+                { key: "q90", label: "P90", align: "right", render: (v) => Number(v).toFixed(2) },
+              ]}
+              rows={data.forecast.slice(0, 14).map((r) => ({ ...r, id: r.date }))}
+            />
+          )}
+        </>
       )}
     </div>
   );
