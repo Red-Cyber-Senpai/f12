@@ -62,7 +62,14 @@ export default function App() {
       .catch(() => setDatasets([]));
   }, []);
 
+  const handleDatasetChange = (nextDataset) => {
+    setSelectedSeries("");
+    setSeriesList([]);
+    setDataset(nextDataset);
+  };
+
   useEffect(() => {
+    setSelectedSeries("");
     getHealth(dataset).then(setHealth).catch(() => setHealth({ status: "offline", storage_ok: false }));
     getSeries({ dataset })
       .then((items) => {
@@ -85,7 +92,7 @@ export default function App() {
 
   const headerRight = (
     <div className="flex flex-wrap items-center gap-2 text-xs">
-      <DatasetSwitch dataset={dataset} onChange={setDataset} />
+      <DatasetSwitch dataset={dataset} onChange={handleDatasetChange} />
       <StatusBadge
         status={health?.storage_ok ? "ok" : "unavailable"}
         label={health?.storage_ok ? "Storage: OK" : "Storage: Offline"}
