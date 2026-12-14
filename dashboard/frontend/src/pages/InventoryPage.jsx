@@ -4,7 +4,8 @@ import {
   getInventoryRecommendations,
   getInventorySummary,
 } from "../api/client";
-import FanChart from "../components/FanChart";
+import ForecastChart from "../components/charts/ForecastChart";
+import { normalizeForecastResponse } from "../components/charts/normalizeForecastResponse";
 import InventoryTable from "../components/InventoryTable";
 import StockoutGauge from "../components/StockoutGauge";
 
@@ -116,11 +117,7 @@ export default function InventoryPage({ dataset = "favorita", datasetSpec, selec
           <h3 className="text-sm font-semibold text-slate-200">
             Forecast Fan: {selectedSeries}
           </h3>
-          <FanChart
-            history={forecastData.history}
-            forecast={forecastData.forecast}
-            cutoff={forecastData.cutoff}
-          />
+          <ForecastChart chartModel={normalizeForecastResponse(forecastData, datasetSpec)} />
         </div>
       )}
     </div>
