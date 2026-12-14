@@ -1,0 +1,65 @@
+/* F12 v4 Design System Tokens
+ * Reference aesthetic: quiet, data-dense analytics (Looker/Metabase/Grafana)
+ * Zero gradients, glows, or decorative animations.
+ */
+
+:root {
+  /* Neutrals */
+  --bg-canvas: #0b0f17;
+  --bg-surface: #111827;
+  --bg-surface-elevated: #1e293b;
+  --border-subtle: #1e293b;
+  --border-strong: #334155;
+  --text-primary: #f1f5f9;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+
+  /* Single Accent (forecast / primary interactive) */
+  --accent-primary: #0ea5e9;
+  --accent-primary-hover: #0284c7;
+  --accent-band: rgba(14, 165, 233, 0.15);
+
+  /* Semantic Status ONLY */
+  --status-ok-bg: rgba(16, 185, 129, 0.14);
+  --status-ok-text: #34d399;
+  --status-warn-bg: rgba(245, 158, 11, 0.14);
+  --status-warn-text: #fbbf24;
+  --status-err-bg: rgba(239, 68, 68, 0.14);
+  --status-err-text: #f87171;
+  --status-muted-bg: rgba(100, 116, 139, 0.16);
+  --status-muted-text: #94a3b8;
+
+  /* Explainability colour-blind-safe pair */
+  --attr-pos: #2563eb;
+  --attr-neg: #ea580c;
+
+  /* Typography scale */
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-md: 16px;
+  --text-lg: 20px;
+  --text-xl: 24px;
+
+  /* Spacing scale (4px base) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

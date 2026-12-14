@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { getDatasets, getHealth, getSeries } from "./api/client";
 import DatasetSelector from "./components/DatasetSelector";
+import UiKitPage from "./components/ui/UiKitPage";
 import ExplainabilityPage from "./pages/ExplainabilityPage";
 import ForecastExplorer from "./pages/ForecastExplorer";
 import InventoryPage from "./pages/InventoryPage";
@@ -18,6 +19,9 @@ const TABS = [
 ];
 
 export default function App() {
+  if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("view") === "ui-kit") {
+    return <UiKitPage />;
+  }
   const [activeTab, setActiveTab] = useState("forecast");
   const [datasets, setDatasets] = useState([]);
   const [dataset, setDataset] = useState("favorita");
