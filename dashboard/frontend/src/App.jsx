@@ -32,6 +32,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    setSelectedSeries("");
     getHealth(dataset).then(setHealth).catch(() => setHealth({ status: "offline", storage_ok: false }));
     getSeries({ dataset })
       .then((items) => {
@@ -43,6 +44,8 @@ export default function App() {
         setSelectedSeries("");
       });
   }, [dataset]);
+
+  const activeSpec = datasets.find((d) => d.dataset_id === dataset) || null;
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
@@ -103,6 +106,8 @@ export default function App() {
       <main className="mx-auto max-w-6xl px-6 py-6">
         {activeTab === "forecast" && (
           <ForecastExplorer
+            dataset={dataset}
+            datasetSpec={activeSpec}
             seriesList={seriesList}
             selectedSeries={selectedSeries}
             onSelectSeries={setSelectedSeries}
@@ -110,6 +115,7 @@ export default function App() {
         )}
         {activeTab === "explain" && (
           <ExplainabilityPage
+            dataset={dataset}
             seriesList={seriesList}
             selectedSeries={selectedSeries}
             onSelectSeries={setSelectedSeries}
@@ -117,15 +123,18 @@ export default function App() {
         )}
         {activeTab === "signals" && (
           <SignalsPage
+            dataset={dataset}
             seriesList={seriesList}
             selectedSeries={selectedSeries}
             onSelectSeries={setSelectedSeries}
           />
         )}
-        {activeTab === "models" && <ModelsPage />}
-        {activeTab === "monitoring" && <MonitoringPage />}
+        {activeTab === "models" && <ModelsPage dataset={dataset} />}
+        {activeTab === "monitoring" && <MonitoringPage dataset={dataset} />}
         {activeTab === "inventory" && (
           <InventoryPage
+            dataset={dataset}
+            datasetSpec={activeSpec}
             selectedSeries={selectedSeries}
             onSelectSeries={setSelectedSeries}
           />

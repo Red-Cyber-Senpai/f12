@@ -4,20 +4,20 @@ import SaliencyStrip from "../components/SaliencyStrip";
 import SeriesPicker from "../components/SeriesPicker";
 import Waterfall from "../components/Waterfall";
 
-export default function ExplainabilityPage({ seriesList, selectedSeries, onSelectSeries }) {
+export default function ExplainabilityPage({ dataset = "favorita", seriesList, selectedSeries, onSelectSeries }) {
   const [globalExp, setGlobalExp] = useState(null);
   const [localExp, setLocalExp] = useState(null);
   const [error, setError] = useState(null);
 
   useEffect(() => {
-    getGlobalExplain()
+    getGlobalExplain(dataset)
       .then(setGlobalExp)
       .catch((err) => setError(err.message || "Global explanations unavailable."));
-  }, []);
+  }, [dataset]);
 
   useEffect(() => {
     if (!selectedSeries) return;
-    getLocalExplain(selectedSeries)
+    getLocalExplain(selectedSeries, undefined, dataset)
       .then((res) => {
         setLocalExp(res);
         setError(null);
@@ -26,7 +26,7 @@ export default function ExplainabilityPage({ seriesList, selectedSeries, onSelec
         setLocalExp(null);
         setError(err.message || "Local explanations unavailable.");
       });
-  }, [selectedSeries]);
+  }, [selectedSeries, dataset]);
 
   return (
     <div className="space-y-6">

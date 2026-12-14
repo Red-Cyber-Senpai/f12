@@ -41,70 +41,88 @@ export function getForecast(seriesId, { run_id = "latest", history_days = 90, da
   return request(`/api/v1/forecast/${encodeURIComponent(seriesId)}?${params.toString()}`);
 }
 
-export function getGlobalExplain() {
-  return request("/api/v1/explain/global");
+export function getGlobalExplain(dataset = "favorita") {
+  return request(`/api/v1/explain/global?dataset=${encodeURIComponent(dataset)}`);
 }
 
-export function getLocalExplain(seriesId, date) {
-  const params = new URLSearchParams();
+export function getLocalExplain(seriesId, date, dataset = "favorita") {
+  const params = new URLSearchParams({ dataset });
   if (date) params.set("date", date);
-  const qs = params.toString();
-  return request(`/api/v1/explain/${encodeURIComponent(seriesId)}${qs ? `?${qs}` : ""}`);
+  return request(`/api/v1/explain/${encodeURIComponent(seriesId)}?${params.toString()}`);
 }
 
-export function getModels() {
-  return request("/api/v1/models");
+export function getModels(dataset = "favorita") {
+  return request(`/api/v1/models?dataset=${encodeURIComponent(dataset)}`);
 }
 
-export function getAdaptationEvents(limit = 50) {
-  return request(`/api/v1/adaptation/events?limit=${limit}`);
+export function getAdaptationEvents(limit = 50, dataset = "favorita") {
+  return request(`/api/v1/adaptation/events?limit=${limit}&dataset=${encodeURIComponent(dataset)}`);
 }
 
-export function getDriftReport(asOf) {
-  const qs = asOf ? `?as_of=${encodeURIComponent(asOf)}` : "";
-  return request(`/api/v1/monitoring/drift${qs}`);
+export function getDriftReport(asOf, dataset = "favorita") {
+  const params = new URLSearchParams({ dataset });
+  if (asOf) params.set("as_of", asOf);
+  return request(`/api/v1/monitoring/drift?${params.toString()}`);
 }
 
-export function getErrorSummary(asOf) {
-  const qs = asOf ? `?as_of=${encodeURIComponent(asOf)}` : "";
-  return request(`/api/v1/monitoring/errors${qs}`);
+export function getErrorSummary(asOf, dataset = "favorita") {
+  const params = new URLSearchParams({ dataset });
+  if (asOf) params.set("as_of", asOf);
+  return request(`/api/v1/monitoring/errors?${params.toString()}`);
 }
 
-export function getSignals() {
-  return request("/api/v1/signals");
+export function getSignals(dataset = "favorita") {
+  return request(`/api/v1/signals?dataset=${encodeURIComponent(dataset)}`);
 }
 
-export function getSeriesSignals(seriesId, days = 90) {
-  return request(`/api/v1/signals/${encodeURIComponent(seriesId)}?days=${days}`);
+export function getSeriesSignals(seriesId, days = 90, dataset = "favorita") {
+  return request(
+    `/api/v1/signals/${encodeURIComponent(seriesId)}?days=${days}&dataset=${encodeURIComponent(dataset)}`
+  );
 }
 
-export function getInventoryRecommendations({ service_level = 0.95, lead_time_days = 7, limit = 100 } = {}) {
+export function getInventoryRecommendations({
+  service_level = 0.95,
+  lead_time_days = 7,
+  limit = 100,
+  dataset = "favorita",
+} = {}) {
   const params = new URLSearchParams({
     service_level: String(service_level),
     lead_time_days: String(lead_time_days),
     limit: String(limit),
+    dataset,
   });
   return request(`/api/v1/inventory/recommendations?${params.toString()}`);
 }
 
-export function getInventorySummary({ service_level = 0.95, lead_time_days = 7 } = {}) {
+export function getInventorySummary({
+  service_level = 0.95,
+  lead_time_days = 7,
+  dataset = "favorita",
+} = {}) {
   const params = new URLSearchParams({
     service_level: String(service_level),
     lead_time_days: String(lead_time_days),
+    dataset,
   });
   return request(`/api/v1/inventory/summary?${params.toString()}`);
 }
 
-export function getSeriesError(seriesId) {
-  return request(`/api/v1/monitoring/errors/series/${encodeURIComponent(seriesId)}`);
+export function getSeriesError(seriesId, dataset = "favorita") {
+  return request(
+    `/api/v1/monitoring/errors/series/${encodeURIComponent(seriesId)}?dataset=${encodeURIComponent(dataset)}`
+  );
 }
 
-export function getWorstSeriesErrors(limit = 15) {
-  return request(`/api/v1/monitoring/errors/worst?limit=${limit}`);
+export function getWorstSeriesErrors(limit = 15, dataset = "favorita") {
+  return request(
+    `/api/v1/monitoring/errors/worst?limit=${limit}&dataset=${encodeURIComponent(dataset)}`
+  );
 }
 
-export function getReplaySummary() {
-  return request("/api/v1/adaptation/replay-summary");
+export function getReplaySummary(dataset = "favorita") {
+  return request(`/api/v1/adaptation/replay-summary?dataset=${encodeURIComponent(dataset)}`);
 }
 
 export function getPipelineStatus() {
