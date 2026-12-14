@@ -1,116 +1,92 @@
 import React, { useEffect, useState } from "react";
 import { getModels, getPipelineStatus } from "../api/client";
+import DataTable from "../components/ui/DataTable";
+import { EmptyState, ErrorState, Skeleton } from "../components/ui/StateViews";
+import StatusBadge from "../components/ui/StatusBadge";
 
 export default function ModelsPage({ dataset = "favorita" }) {
-  const [registry, setRegistry] = useState(null);
+  const [data, setData] = useState(null);
   const [pipeline, setPipeline] = useState(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
   useEffect(() => {
+    setLoading(true);
+    setError(null);
     getModels(dataset)
-      .then(setRegistry)
-      .catch((err) => setError(err.message || "Failed to load model registry."));
-    getPipelineStatus().then(setPipeline).catch(() => setPipeline(null));
+      .then(setData)
+      .catch((err) => setError(err.message || "Failed to load models"))
+      .finally(() => setLoading(false));
+    getPipelineStatus(dataset).then(setPipeline).catch(() => setPipeline(null));
   }, [dataset]);
 
-  if (error) {
+  if (loading) {
     return (
-      <div className="rounded-lg border border-amber-800/60 bg-amber-950/30 p-4 text-sm text-amber-300">
-        {error}
+      <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
+        <Skeleton rows={4} />
       </div>
     );
   }
-  if (!registry) {
-    return <p className="text-sm text-slate-400">Loading model registry...</p>;
+
+  if (error) {
+    return <ErrorState detail={error} />;
   }
 
-  return (
-    <div className="space-y-6">
-      <div className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-900/50">
-        <table className="w-full text-left text-xs text-slate-300">
-          <thead className="border-b border-slate-800 bg-slate-900 text-slate-400">
-            <tr>
-              <th className="px-4 py-3">Version</th>
-              <th className="px-4 py-3">Type</th>
-              <th className="px-4 py-3">Status</th>
-              <th className="px-4 py-3">WQL</th>
-              <th className="px-4 py-3">Coverage 80%</th>
-              <th className="px-4 py-3">Train End</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-800">
-            {(registry.models || []).map((m) => (
-              <tr key={m.version} className="hover:bg-slate-800/40">
-                <td className="px-4 py-2.5 font-mono text-slate-100">{m.version}</td>
-                <td className="px-4 py-2.5">{m.model_type}</td>
-                <td className="px-4 py-2.5">
-                  <span
-                    className={`rounded px-2 py-0.5 text-[11px] font-medium ${
-                      m.status === "champion"
-                        ? "bg-emerald-500/20 text-emerald-300"
-                        : "bg-slate-700 text-slate-300"
-                    }`}
-                  >
-                    {m.status}
-                  </span>
-                </td>
-                <td className="px-4 py-2.5 font-mono">
-                  {m.metrics?.wql !== undefined ? Number(m.metrics.wql).toFixed(3) : "—"}
-                </td>
-                <td className="px-4 py-2.5 font-mono">
-                  {m.metrics?.coverage_80 !== undefined
-                    ? `${(Number(m.metrics.coverage_80) * 100).toFixed(1)}%`
-                    : "—"}
-                </td>
-                <td className="px-4 py-2.5">{m.train_end}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+  const models = data?.items || data?.models || [];
+  const isUnavailable = data?.status === "unavailable" || models.length === 0;
 
-      <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-slate-200">Pipeline Manifest Status (D6)</h3>
-          {pipeline?.available && (
-            <span
-              className={`rounded px-2 py-0.5 text-[11px] font-medium ${
-                pipeline.ok ? "bg-emerald-500/20 text-emerald-300" : "bg-rose-500/20 text-rose-300"
-              }`}
-            >
-              {pipeline.ok ? "OK" : "FAILED"} · {pipeline.run_id}
-            </span>
-          )}
-        </div>
-        {!pipeline?.available ? (
-          <p className="text-xs text-slate-400">Awaiting pipeline manifest artifact.</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs text-slate-300">
-              <thead className="border-b border-slate-800 text-slate-400">
-                <tr>
-                  <th className="py-2 pr-4">Stage</th>
-                  <th className="py-2 pr-4">Status</th>
-                  <th className="py-2 pr-4">Return Code</th>
-                  <th className="py-2 pr-4">Duration (s)</th>
-                  <th className="py-2">Retries</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800">
-                {(pipeline.stages || []).map((st) => (
-                  <tr key={st.name}>
-                    <td className="py-2 pr-4 font-mono text-slate-100">{st.name}</td>
-                    <td className="py-2 pr-4">{st.status}</td>
-                    <td className="py-2 pr-4 font-mono">{st.returncode}</td>
-                    <td className="py-2 pr-4 font-mono">{Number(st.duration_s).toFixed(1)}</td>
-                    <td className="py-2 font-mono">{st.retries}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+  return (
+    <div className="space-y-4">
+      {pipeline && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-900/50 px-4 py-3 text-xs">
+          <div className="flex items-center gap-2">
+            <span className="font-semibold text-slate-200">Pipeline Manifest ({dataset})</span>
+            <StatusBadge status={pipeline.ok ? "ok" : "unavailable"} label={pipeline.ok ? "OK" : "Unavailable"} />
           </div>
-        )}
-      </div>
+          <span className="font-mono text-slate-400">{pipeline.run_id || "—"}</span>
+        </div>
+      )}
+
+      {isUnavailable ? (
+        <EmptyState
+          title={`No models registered for dataset "${dataset}"`}
+          reason={data?.reason || "empty_for_dataset"}
+        />
+      ) : (
+        <DataTable
+          initialSortKey="version"
+          columns={[
+            { key: "version", label: "Version" },
+            { key: "model_type", label: "Type" },
+            {
+              key: "status",
+              label: "Status",
+              render: (v) => <StatusBadge status={v === "champion" ? "promoted" : v || "ok"} label={v} />,
+            },
+            { key: "dataset_id", label: "Dataset", render: (v) => v || dataset },
+            {
+              key: "val_wql",
+              label: "WQL",
+              align: "right",
+              render: (v, row) => {
+                const val = v ?? row.metrics?.wql;
+                return val != null ? Number(val).toFixed(4) : "—";
+              },
+            },
+            {
+              key: "cov80",
+              label: "Cov80",
+              align: "right",
+              render: (v, row) => {
+                const val = v ?? row.metrics?.coverage_80;
+                return val != null ? `${(Number(val) * 100).toFixed(1)}%` : "—";
+              },
+            },
+            { key: "train_end", label: "Train End" },
+          ]}
+          rows={models.map((m) => ({ ...m, id: m.version }))}
+        />
+      )}
     </div>
   );
 }

@@ -3,6 +3,8 @@ import { getGlobalExplain, getLocalExplain } from "../api/client";
 import SaliencyStrip from "../components/SaliencyStrip";
 import SeriesPicker from "../components/SeriesPicker";
 import Waterfall from "../components/Waterfall";
+import FilterBar from "../components/ui/FilterBar";
+import { EmptyState, ErrorState } from "../components/ui/StateViews";
 
 export default function ExplainabilityPage({ dataset = "favorita", seriesList, selectedSeries, onSelectSeries }) {
   const [globalExp, setGlobalExp] = useState(null);
@@ -30,17 +32,15 @@ export default function ExplainabilityPage({ dataset = "favorita", seriesList, s
 
   return (
     <div className="space-y-6">
-      <SeriesPicker
-        seriesList={seriesList}
-        selectedSeries={selectedSeries}
-        onSelectSeries={onSelectSeries}
-      />
+      <FilterBar>
+        <SeriesPicker
+          seriesList={seriesList}
+          selectedSeries={selectedSeries}
+          onSelectSeries={onSelectSeries}
+        />
+      </FilterBar>
 
-      {error && (
-        <div className="rounded-lg border border-amber-800/60 bg-amber-950/30 p-4 text-sm text-amber-300">
-          {error}
-        </div>
-      )}
+      {error && <ErrorState detail={error} />}
 
       <div className="grid gap-6 md:grid-cols-2">
         <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
@@ -48,7 +48,7 @@ export default function ExplainabilityPage({ dataset = "favorita", seriesList, s
             Global Signal Source Share
           </h3>
           {!globalExp ? (
-            <p className="text-xs text-slate-400">No global explanation artifact.</p>
+            <EmptyState title="No global explanation" reason={`No global explanation artifact for ${dataset}.`} />
           ) : (
             <div className="space-y-2">
               {globalExp.by_source.map((s) => (

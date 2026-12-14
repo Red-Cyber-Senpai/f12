@@ -6,8 +6,10 @@ import {
 } from "../api/client";
 import ForecastChart from "../components/charts/ForecastChart";
 import { normalizeForecastResponse } from "../components/charts/normalizeForecastResponse";
-import InventoryTable from "../components/InventoryTable";
-import StockoutGauge from "../components/StockoutGauge";
+import DataTable from "../components/ui/DataTable";
+import FilterBar from "../components/ui/FilterBar";
+import MetricStrip from "../components/ui/MetricStrip";
+import { EmptyState, ErrorState, Skeleton } from "../components/ui/StateViews";
 
 export default function InventoryPage({ dataset = "favorita", datasetSpec, selectedSeries, onSelectSeries }) {
   const maxLead = datasetSpec?.horizon || 28;
@@ -17,42 +19,67 @@ export default function InventoryPage({ dataset = "favorita", datasetSpec, selec
   const [summary, setSummary] = useState(null);
   const [items, setItems] = useState([]);
   const [forecastData, setForecastData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [reloadTick, setReloadTick] = useState(0);
 
   useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
     const clampedLt = Math.min(leadTimeDays, maxLead);
-    getInventorySummary({ service_level: serviceLevel, lead_time_days: clampedLt, dataset })
-      .then(setSummary)
-      .catch(() => setSummary(null));
-    getInventoryRecommendations({
-      service_level: serviceLevel,
-      lead_time_days: clampedLt,
-      limit: 50,
-      dataset,
-    })
-      .then((res) => {
-        setItems(res.items || []);
-        if (!selectedSeries && res.items?.length > 0) {
-          onSelectSeries(res.items[0].series_id);
+    Promise.all([
+      getInventorySummary({ service_level: serviceLevel, lead_time_days: clampedLt, dataset }),
+      getInventoryRecommendations({ service_level: serviceLevel, lead_time_days: clampedLt, limit: 50, dataset }),
+    ])
+      .then(([sumRes, recRes]) => {
+        if (cancelled) return;
+        setSummary(sumRes);
+        const list = recRes.items || [];
+        setItems(list);
+        if (!selectedSeries && list.length > 0) {
+          onSelectSeries(list[0].series_id);
         }
       })
-      .catch(() => setItems([]));
-  }, [serviceLevel, leadTimeDays, dataset, maxLead]);
+      .catch((err) => {
+        if (!cancelled) setError(err.message || "Failed to load inventory policy.");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [serviceLevel, leadTimeDays, dataset, maxLead, reloadTick]);
 
   useEffect(() => {
     if (!selectedSeries) return;
-    getForecast(selectedSeries, { run_id: "latest", history_days: 60, dataset })
+    const historyDays = datasetSpec?.freq?.startsWith("W") ? 365 : 90;
+    getForecast(selectedSeries, { run_id: "latest", history_days: historyDays, dataset })
       .then(setForecastData)
       .catch(() => setForecastData(null));
-  }, [selectedSeries, dataset]);
+  }, [selectedSeries, dataset, datasetSpec?.freq]);
+
+  const kpiPayload = summary
+    ? {
+        scope: "selection",
+        dataset,
+        metrics: {
+          series_count: { value: summary.n_series, unit: "series", status: "ok" },
+          total_order: { value: summary.total_recommended_order, unit: "units", status: "ok" },
+          avg_safety_stock: { value: summary.avg_safety_stock, unit: "units", status: "ok" },
+        },
+      }
+    : null;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <div className="rounded-lg border border-amber-800/50 bg-amber-950/20 px-4 py-3 text-xs text-amber-200">
-        What-if simulation ({dataset}): On-hand stock is assumed from default days-of-cover since
+        What-if simulation ({dataset}): On-hand stock is assumed from default periods-of-cover since
         the dataset contains no live inventory balances. Adjust service level and lead time below.
       </div>
 
-      <div className="flex flex-wrap items-center gap-6 rounded-lg border border-slate-800 bg-slate-900/50 p-4 text-xs">
+      <FilterBar className="gap-6 text-xs">
         <div className="flex items-center gap-2">
           <span className="text-slate-400">Service Level:</span>
           {[0.9, 0.95, 0.99].map((lvl) => (
@@ -60,9 +87,9 @@ export default function InventoryPage({ dataset = "favorita", datasetSpec, selec
               key={lvl}
               type="button"
               onClick={() => setServiceLevel(lvl)}
-              className={`rounded px-2.5 py-1 font-mono ${
+              className={`rounded px-2.5 py-1 font-medium ${
                 serviceLevel === lvl
-                  ? "bg-sky-500/20 text-sky-300"
+                  ? "bg-sky-600 text-white"
                   : "bg-slate-800 text-slate-300 hover:bg-slate-700"
               }`}
             >
@@ -71,9 +98,9 @@ export default function InventoryPage({ dataset = "favorita", datasetSpec, selec
           ))}
         </div>
 
-        <div className="flex items-center gap-3">
+        <label className="flex items-center gap-3 text-slate-300">
           <span className="text-slate-400">
-            Lead Time: {Math.min(leadTimeDays, maxLead)}{unit}
+            Lead Time: <strong className="tabular-nums text-slate-100">{Math.min(leadTimeDays, maxLead)}{unit}</strong>
           </span>
           <input
             type="range"
@@ -81,36 +108,48 @@ export default function InventoryPage({ dataset = "favorita", datasetSpec, selec
             max={maxLead}
             value={Math.min(leadTimeDays, maxLead)}
             onChange={(e) => setLeadTimeDays(Number(e.target.value))}
-            className="accent-sky-400"
+            className="accent-sky-500"
           />
-        </div>
-      </div>
+        </label>
+      </FilterBar>
 
-      <div className="grid gap-4 md:grid-cols-4">
-        <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
-          <p className="text-xs text-slate-400">Series Covered</p>
-          <p className="mt-1 text-xl font-semibold text-white">{summary?.n_series ?? "—"}</p>
-        </div>
-        <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
-          <p className="text-xs text-slate-400">Total Recommended Order</p>
-          <p className="mt-1 font-mono text-xl font-semibold text-sky-300">
-            {summary ? summary.total_recommended_order.toFixed(0) : "—"}
-          </p>
-        </div>
-        <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
-          <p className="text-xs text-slate-400">Avg Safety Stock</p>
-          <p className="mt-1 font-mono text-xl font-semibold text-slate-100">
-            {summary ? summary.avg_safety_stock.toFixed(1) : "—"}
-          </p>
-        </div>
-        <StockoutGauge serviceLevel={serviceLevel} />
-      </div>
+      {kpiPayload && <MetricStrip metricPayload={kpiPayload} />}
 
-      <InventoryTable
-        items={items}
-        selectedSeries={selectedSeries}
-        onSelectSeries={onSelectSeries}
-      />
+      {loading && (
+        <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
+          <Skeleton rows={4} />
+        </div>
+      )}
+      {error && <ErrorState detail={error} onRetry={() => setReloadTick((t) => t + 1)} />}
+      {!loading && !error && items.length === 0 && (
+        <EmptyState title="No inventory recommendations" reason={`No forecast items available for ${dataset}.`} />
+      )}
+      {!loading && !error && items.length > 0 && (
+        <DataTable
+          initialSortKey="order_qty"
+          columns={[
+            {
+              key: "series_id",
+              label: "Series",
+              render: (v) => (
+                <button
+                  type="button"
+                  onClick={() => onSelectSeries(v)}
+                  className={`font-mono text-left hover:underline ${
+                    v === selectedSeries ? "font-semibold text-sky-400" : "text-slate-200"
+                  }`}
+                >
+                  {v}
+                </button>
+              ),
+            },
+            { key: "reorder_point", label: "Reorder Point", align: "right", render: (v) => Number(v).toFixed(1) },
+            { key: "safety_stock", label: "Safety Stock", align: "right", render: (v) => Number(v).toFixed(1) },
+            { key: "order_qty", label: "Order Qty", align: "right", render: (v) => Number(v).toFixed(1) },
+          ]}
+          rows={items.map((it) => ({ ...it, id: it.series_id }))}
+        />
+      )}
 
       {forecastData && (
         <div className="space-y-2">

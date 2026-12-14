@@ -17,6 +17,7 @@ import {
   getSignalsCompare,
 } from "../api/client";
 import SeriesPicker from "../components/SeriesPicker";
+import FilterBar from "../components/ui/FilterBar";
 
 function SignalChart({ title, data, dataKey, color, freq = "D" }) {
   return (
@@ -67,11 +68,13 @@ export default function SignalsPage({ dataset = "favorita", seriesList, selected
 
   return (
     <div className="space-y-6">
-      <SeriesPicker
-        seriesList={seriesList}
-        selectedSeries={selectedSeries}
-        onSelectSeries={onSelectSeries}
-      />
+      <FilterBar>
+        <SeriesPicker
+          seriesList={seriesList}
+          selectedSeries={selectedSeries}
+          onSelectSeries={onSelectSeries}
+        />
+      </FilterBar>
 
       <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
         <h3 className="mb-3 text-sm font-semibold text-slate-200">
