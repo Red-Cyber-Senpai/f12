@@ -3,11 +3,13 @@ import {
   CartesianGrid,
   Line,
   LineChart,
-  ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from "recharts";
+import ChartFrame from "../components/charts/ChartFrame";
+import TimeSeriesTooltip from "../components/charts/TimeSeriesTooltip";
+import { CHART_COLORS, CHART_STROKES, formatDateByFreq } from "../components/charts/chartTheme";
 import {
   getSeriesSignals,
   getSignalAblation,
@@ -16,31 +18,31 @@ import {
 } from "../api/client";
 import SeriesPicker from "../components/SeriesPicker";
 
-function SignalChart({ title, data, dataKey, color }) {
+function SignalChart({ title, data, dataKey, color, freq = "D" }) {
   return (
-    <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
-      <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-300">
-        {title}
-      </h4>
-      <div className="h-44 w-full">
-        <ResponsiveContainer width="100%" height="100%">
-          <LineChart data={data} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
-            <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-            <XAxis dataKey="date" tick={{ fill: "#94a3b8", fontSize: 10 }} minTickGap={24} />
-            <YAxis tick={{ fill: "#94a3b8", fontSize: 10 }} />
-            <Tooltip
-              contentStyle={{
-                backgroundColor: "#0f172a",
-                borderColor: "#334155",
-                color: "#f8fafc",
-                fontSize: "12px",
-              }}
-            />
-            <Line type="monotone" dataKey={dataKey} stroke={color} strokeWidth={2} dot={false} />
-          </LineChart>
-        </ResponsiveContainer>
-      </div>
-    </div>
+    <ChartFrame
+      title={title}
+      heightClass="h-56"
+      empty={!data || data.length === 0}
+      emptyMessage={`No ${title.toLowerCase()} data available.`}
+      summary={`${title} time series (${data?.length || 0} points)`}
+    >
+      <LineChart data={data} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+        <CartesianGrid strokeDasharray={CHART_STROKES.gridDash} stroke={CHART_COLORS.grid} />
+        <XAxis
+          dataKey="date"
+          tick={{ fill: CHART_COLORS.axisTick, fontSize: 10 }}
+          tickFormatter={(val) => formatDateByFreq(val, freq, { compact: true })}
+          minTickGap={24}
+        />
+        <YAxis tick={{ fill: CHART_COLORS.axisTick, fontSize: 10 }} />
+        <Tooltip
+          cursor={{ stroke: CHART_COLORS.cursor, strokeDasharray: CHART_STROKES.cursorDash }}
+          content={<TimeSeriesTooltip freq={freq} unit="" />}
+        />
+        <Line type="monotone" dataKey={dataKey} stroke={color} strokeWidth={2} dot={false} />
+      </LineChart>
+    </ChartFrame>
   );
 }
 

@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { getForecast, getSeriesError } from "../api/client";
-import FanChart from "../components/FanChart";
+import ForecastChart from "../components/charts/ForecastChart";
+import { formatHorizonLabel } from "../components/charts/chartTheme";
+import { normalizeForecastResponse } from "../components/charts/normalizeForecastResponse";
 import SeriesPicker from "../components/SeriesPicker";
 
 const VOL_BADGE = {
@@ -27,7 +29,8 @@ export default function ForecastExplorer({ dataset = "favorita", datasetSpec, se
       .catch(() => {
         if (!cancelled) setSeriesErr(null);
       });
-    getForecast(selectedSeries, { run_id: "latest", history_days: 90, dataset })
+    const historyDays = datasetSpec?.freq === "W-FRI" ? 365 : 90;
+    getForecast(selectedSeries, { run_id: "latest", history_days: historyDays, dataset })
       .then((res) => {
         if (!cancelled) setData(res);
       })
@@ -85,7 +88,10 @@ export default function ForecastExplorer({ dataset = "favorita", datasetSpec, se
               Cutoff: <strong className="text-slate-200">{data.cutoff}</strong>
             </span>
             <span>
-              Horizon: <strong className="text-slate-200">{data.forecast.length}d</strong>
+              Horizon:{" "}
+              <strong className="text-slate-200">
+                {formatHorizonLabel(data.forecast.length, datasetSpec?.freq || "D")}
+              </strong>
             </span>
           </div>
         )}
@@ -102,7 +108,7 @@ export default function ForecastExplorer({ dataset = "favorita", datasetSpec, se
         </div>
       )}
       {!loading && !error && data && (
-        <FanChart history={data.history} forecast={data.forecast} cutoff={data.cutoff} />
+        <ForecastChart chartModel={normalizeForecastResponse(data, datasetSpec)} />
       )}
     </div>
   );
