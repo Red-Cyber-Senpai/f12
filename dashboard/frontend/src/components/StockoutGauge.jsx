@@ -14,7 +14,7 @@ export default function StockoutGauge({ serviceLevel = 0.95 }) {
           style={{ width: `${Math.min(100, serviceLevel * 100)}%` }}
         />
       </div>
-      <p className="mt-1.5 text-[11px] text-slate-500">
+      <p className="mt-1.5 text-[11px] text-slate-400">
         Service level {(serviceLevel * 100).toFixed(1)}%
       </p>
     </div>
