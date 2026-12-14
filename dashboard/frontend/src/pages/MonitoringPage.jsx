@@ -18,7 +18,7 @@ const SHOCK_BADGE = {
   persistent: "bg-rose-500/20 text-rose-300",
 };
 
-export default function MonitoringPage() {
+export default function MonitoringPage({ dataset = "favorita" }) {
   const [drift, setDrift] = useState(null);
   const [errors, setErrors] = useState(null);
   const [worst, setWorst] = useState([]);
@@ -29,15 +29,15 @@ export default function MonitoringPage() {
   const [byFold, setByFold] = useState(null);
 
   useEffect(() => {
-    getDriftReport().then(setDrift).catch(() => setDrift(null));
-    getErrorSummary().then(setErrors).catch(() => setErrors(null));
-    getWorstSeriesErrors(15).then(setWorst).catch(() => setWorst([]));
-    getAdaptationEvents(50).then(setEvents).catch(() => setEvents([]));
-    getReplaySummary().then(setReplay).catch(() => setReplay(null));
-    getErrorsByTier().then(setByTier).catch(() => setByTier(null));
-    getErrorsByLevel().then(setByLevel).catch(() => setByLevel(null));
-    getErrorsByFold().then(setByFold).catch(() => setByFold(null));
-  }, []);
+    getDriftReport(undefined, dataset).then(setDrift).catch(() => setDrift(null));
+    getErrorSummary(undefined, dataset).then(setErrors).catch(() => setErrors(null));
+    getWorstSeriesErrors(15, dataset).then(setWorst).catch(() => setWorst([]));
+    getAdaptationEvents(50, dataset).then(setEvents).catch(() => setEvents([]));
+    getReplaySummary(dataset).then(setReplay).catch(() => setReplay(null));
+    getErrorsByTier(dataset).then(setByTier).catch(() => setByTier(null));
+    getErrorsByLevel(dataset).then(setByLevel).catch(() => setByLevel(null));
+    getErrorsByFold(dataset).then(setByFold).catch(() => setByFold(null));
+  }, [dataset]);
 
   return (
     <div className="space-y-6">

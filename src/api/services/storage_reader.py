@@ -111,7 +111,7 @@ def _load_local_explanations_cached(uri: str, env_key: tuple[str, str]) -> pd.Da
     return df
 
 
-def get_health() -> HealthResponse:
+def get_health(dataset: str = "favorita") -> HealthResponse:
     storage_ok = False
     champion: str | None = None
     latest_run_id: str | None = None
@@ -124,14 +124,27 @@ def get_health() -> HealthResponse:
     pipeline_info: dict[str, Any] | None = None
     if storage_ok:
         if storage.exists("f12://registry/model_registry.json"):
-            reg = storage.read_json("f12://registry/model_registry.json")
-            champion = reg.get("champion")
-        if storage.exists("f12://predictions/LATEST.json"):
-            latest = storage.read_json("f12://predictions/LATEST.json")
+            reg = _read_json_cached("f12://registry/model_registry.json")
+            ds_models = [
+                m for m in reg.get("models", []) if m.get("dataset_id", "favorita") == dataset
+            ]
+            champs = [m["version"] for m in ds_models if m.get("status") == "champion"]
+            if champs:
+                champion = str(champs[-1])
+            elif dataset == "favorita":
+                champion = reg.get("champion")
+
+        latest_uri = resolve_dataset_uri(
+            dataset,
+            predictions_latest_uri(dataset),
+            "f12://predictions/LATEST.json",
+        )
+        if storage.exists(latest_uri):
+            latest = _read_json_cached(latest_uri)
             latest_run_id = latest.get("run_id")
         if storage.exists("f12://monitoring/pipeline/last_run.json"):
             try:
-                manifest = storage.read_json("f12://monitoring/pipeline/last_run.json")
+                manifest = _read_json_cached("f12://monitoring/pipeline/last_run.json")
                 validate_pipeline_manifest(manifest)
                 pipeline_info = {
                     "ok": bool(manifest["ok"]),
@@ -361,11 +374,19 @@ def get_local_explain(
     )
 
 
-def get_models() -> dict[str, Any]:
+def get_models(dataset: str = "favorita") -> dict[str, Any]:
+    get_spec(dataset)
     uri = "f12://registry/model_registry.json"
     if not storage.exists(uri):
         raise FileNotFoundError("Model registry not found.")
-    return storage.read_json(uri)
+    reg = _read_json_cached(uri)
+    filtered = [m for m in reg.get("models", []) if m.get("dataset_id", "favorita") == dataset]
+    champs = [m["version"] for m in filtered if m.get("status") == "champion"]
+    return {
+        "schema_version": reg.get("schema_version", 1),
+        "champion": champs[-1] if champs else (reg.get("champion") if dataset == "favorita" else None),
+        "models": filtered,
+    }
 
 
 def get_adaptation_events(limit: int = 50) -> list[dict[str, Any]]:

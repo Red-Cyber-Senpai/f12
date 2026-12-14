@@ -1,17 +1,17 @@
 import React, { useEffect, useState } from "react";
 import { getModels, getPipelineStatus } from "../api/client";
 
-export default function ModelsPage() {
+export default function ModelsPage({ dataset = "favorita" }) {
   const [registry, setRegistry] = useState(null);
   const [pipeline, setPipeline] = useState(null);
   const [error, setError] = useState(null);
 
   useEffect(() => {
-    getModels()
+    getModels(dataset)
       .then(setRegistry)
       .catch((err) => setError(err.message || "Failed to load model registry."));
     getPipelineStatus().then(setPipeline).catch(() => setPipeline(null));
-  }, []);
+  }, [dataset]);
 
   if (error) {
     return (

@@ -8,21 +8,25 @@ import FanChart from "../components/FanChart";
 import InventoryTable from "../components/InventoryTable";
 import StockoutGauge from "../components/StockoutGauge";
 
-export default function InventoryPage({ selectedSeries, onSelectSeries }) {
+export default function InventoryPage({ dataset = "favorita", datasetSpec, selectedSeries, onSelectSeries }) {
+  const maxLead = datasetSpec?.horizon || 28;
+  const unit = datasetSpec?.freq?.startsWith("W") ? "w" : "d";
   const [serviceLevel, setServiceLevel] = useState(0.95);
-  const [leadTimeDays, setLeadTimeDays] = useState(7);
+  const [leadTimeDays, setLeadTimeDays] = useState(Math.min(7, maxLead));
   const [summary, setSummary] = useState(null);
   const [items, setItems] = useState([]);
   const [forecastData, setForecastData] = useState(null);
 
   useEffect(() => {
-    getInventorySummary({ service_level: serviceLevel, lead_time_days: leadTimeDays })
+    const clampedLt = Math.min(leadTimeDays, maxLead);
+    getInventorySummary({ service_level: serviceLevel, lead_time_days: clampedLt, dataset })
       .then(setSummary)
       .catch(() => setSummary(null));
     getInventoryRecommendations({
       service_level: serviceLevel,
-      lead_time_days: leadTimeDays,
+      lead_time_days: clampedLt,
       limit: 50,
+      dataset,
     })
       .then((res) => {
         setItems(res.items || []);
@@ -31,20 +35,20 @@ export default function InventoryPage({ selectedSeries, onSelectSeries }) {
         }
       })
       .catch(() => setItems([]));
-  }, [serviceLevel, leadTimeDays]);
+  }, [serviceLevel, leadTimeDays, dataset, maxLead]);
 
   useEffect(() => {
     if (!selectedSeries) return;
-    getForecast(selectedSeries, { run_id: "latest", history_days: 60 })
+    getForecast(selectedSeries, { run_id: "latest", history_days: 60, dataset })
       .then(setForecastData)
       .catch(() => setForecastData(null));
-  }, [selectedSeries]);
+  }, [selectedSeries, dataset]);
 
   return (
     <div className="space-y-6">
       <div className="rounded-lg border border-amber-800/50 bg-amber-950/20 px-4 py-3 text-xs text-amber-200">
-        What-if simulation: On-hand stock is assumed from default days-of-cover since Favorita
-        contains no live inventory balances. Adjust service level and lead time below.
+        What-if simulation ({dataset}): On-hand stock is assumed from default days-of-cover since
+        the dataset contains no live inventory balances. Adjust service level and lead time below.
       </div>
 
       <div className="flex flex-wrap items-center gap-6 rounded-lg border border-slate-800 bg-slate-900/50 p-4 text-xs">
@@ -67,12 +71,14 @@ export default function InventoryPage({ selectedSeries, onSelectSeries }) {
         </div>
 
         <div className="flex items-center gap-3">
-          <span className="text-slate-400">Lead Time: {leadTimeDays}d</span>
+          <span className="text-slate-400">
+            Lead Time: {Math.min(leadTimeDays, maxLead)}{unit}
+          </span>
           <input
             type="range"
             min={1}
-            max={28}
-            value={leadTimeDays}
+            max={maxLead}
+            value={Math.min(leadTimeDays, maxLead)}
             onChange={(e) => setLeadTimeDays(Number(e.target.value))}
             className="accent-sky-400"
           />

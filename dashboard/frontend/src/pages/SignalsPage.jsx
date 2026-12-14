@@ -44,24 +44,24 @@ function SignalChart({ title, data, dataKey, color }) {
   );
 }
 
-export default function SignalsPage({ seriesList, selectedSeries, onSelectSeries }) {
+export default function SignalsPage({ dataset = "favorita", seriesList, selectedSeries, onSelectSeries }) {
   const [status, setStatus] = useState(null);
   const [points, setPoints] = useState([]);
   const [ablation, setAblation] = useState(null);
   const [compare, setCompare] = useState(null);
 
   useEffect(() => {
-    getSignals().then(setStatus).catch(() => setStatus(null));
-    getSignalAblation().then(setAblation).catch(() => setAblation(null));
+    getSignals(dataset).then(setStatus).catch(() => setStatus(null));
+    getSignalAblation(dataset).then(setAblation).catch(() => setAblation(null));
     getSignalsCompare().then(setCompare).catch(() => setCompare(null));
-  }, []);
+  }, [dataset]);
 
   useEffect(() => {
     if (!selectedSeries) return;
-    getSeriesSignals(selectedSeries, 90)
+    getSeriesSignals(selectedSeries, 90, dataset)
       .then((res) => setPoints(res.points || []))
       .catch(() => setPoints([]));
-  }, [selectedSeries]);
+  }, [selectedSeries, dataset]);
 
   return (
     <div className="space-y-6">

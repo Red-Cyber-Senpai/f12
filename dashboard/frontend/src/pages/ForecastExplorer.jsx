@@ -9,7 +9,7 @@ const VOL_BADGE = {
   high: { label: "High Volume", cls: "bg-emerald-500/20 text-emerald-300" },
 };
 
-export default function ForecastExplorer({ seriesList, selectedSeries, onSelectSeries }) {
+export default function ForecastExplorer({ dataset = "favorita", datasetSpec, seriesList, selectedSeries, onSelectSeries }) {
   const [data, setData] = useState(null);
   const [seriesErr, setSeriesErr] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -20,14 +20,14 @@ export default function ForecastExplorer({ seriesList, selectedSeries, onSelectS
     let cancelled = false;
     setLoading(true);
     setError(null);
-    getSeriesError(selectedSeries)
+    getSeriesError(selectedSeries, dataset)
       .then((res) => {
         if (!cancelled) setSeriesErr(res);
       })
       .catch(() => {
         if (!cancelled) setSeriesErr(null);
       });
-    getForecast(selectedSeries, { run_id: "latest", history_days: 90 })
+    getForecast(selectedSeries, { run_id: "latest", history_days: 90, dataset })
       .then((res) => {
         if (!cancelled) setData(res);
       })
@@ -43,7 +43,7 @@ export default function ForecastExplorer({ seriesList, selectedSeries, onSelectS
     return () => {
       cancelled = true;
     };
-  }, [selectedSeries]);
+  }, [selectedSeries, dataset]);
 
   return (
     <div className="space-y-4">

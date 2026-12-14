@@ -34,7 +34,7 @@ def health(dataset: str = Query(default="favorita")) -> HealthResponse:
         storage_reader.get_spec(dataset)
     except ContractError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    return storage_reader.get_health()
+    return storage_reader.get_health(dataset=dataset)
 
 
 @router.get("/series", response_model=list[SeriesItem])
@@ -92,10 +92,10 @@ def explain_local(
 
 
 @router.get("/models")
-def models() -> dict[str, Any]:
+def models(dataset: str = Query(default="favorita")) -> dict[str, Any]:
     try:
-        return storage_reader.get_models()
-    except FileNotFoundError as exc:
+        return storage_reader.get_models(dataset=dataset)
+    except (FileNotFoundError, ContractError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
