@@ -11,7 +11,7 @@ export default function AppShell({
   const [mobileOpen, setMobileOpen] = useState(false);
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 lg:flex">
+    <div className="min-h-screen max-w-full overflow-x-hidden bg-slate-950 text-slate-100 lg:flex">
       {/* Left Nav Rail */}
       <aside
         className={`border-b border-slate-800 bg-slate-900/90 lg:w-56 lg:shrink-0 lg:border-b-0 lg:border-r ${
@@ -46,8 +46,8 @@ export default function AppShell({
       </aside>
 
       {/* Main Content */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-12 items-center justify-between border-b border-slate-800 bg-slate-900/70 px-4">
+      <div className="flex min-w-0 max-w-full flex-1 flex-col">
+        <header className="flex min-h-12 flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/70 px-4 py-2">
           <div className="flex items-center gap-2">
             <button
               type="button"

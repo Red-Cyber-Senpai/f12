@@ -94,7 +94,12 @@ export default function MonitoringPage({ dataset = "favorita" }) {
           {events.length === 0 ? (
             <EmptyState title="No adaptation events" reason="No decisions recorded yet." />
           ) : (
-            <div className="max-h-56 space-y-2 overflow-y-auto text-xs">
+            <div
+              tabIndex={0}
+              role="region"
+              aria-label="Adaptation events timeline"
+              className="max-h-56 space-y-2 overflow-y-auto text-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60"
+            >
               {events.slice(0, 10).map((ev) => (
                 <div key={ev.decision_id} className="flex items-center justify-between gap-2 rounded border border-slate-800/80 bg-slate-950/40 px-3 py-2">
                   <div>

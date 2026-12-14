@@ -31,12 +31,12 @@ export default function DatasetSwitch({ dataset = "favorita", onChange }) {
             aria-pressed={active}
             className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
               active
-                ? "bg-sky-600 text-white"
+                ? "bg-sky-700 text-white"
                 : "text-slate-300 hover:bg-slate-800 hover:text-slate-100"
             }`}
           >
             <span>{ds.label}</span>
-            <span className="ml-1.5 text-[10px] opacity-75">{ds.meta}</span>
+            <span className={`ml-1.5 text-[10px] ${active ? "text-sky-100" : "text-slate-300"}`}>{ds.meta}</span>
           </button>
         );
       })}
