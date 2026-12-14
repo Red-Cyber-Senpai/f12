@@ -13,6 +13,8 @@ import os
 from pathlib import Path
 from typing import Any
 
+import pandas as pd
+
 from src.common import storage
 
 OUTPUT_PATH = Path("reports/v4_artifact_matrix.csv")
@@ -67,7 +69,7 @@ def _check_parquet(storage: Any, uri: str, required_cols: set[str] | None = None
     if not storage.exists(uri):
         return False, False, "no_artifact"
     try:
-        df = storage.read_parquet(uri)
+        df = pd.read_parquet(storage.resolve(uri))
     except Exception as exc:
         return True, False, f"invalid_parquet:{type(exc).__name__}"
     if required_cols:
