@@ -26,7 +26,7 @@ from src.evaluation.masking import mask_future
 from src.explainability.explainability_engine import explain_batch
 from src.forecasting.base import resolve_uri
 from src.forecasting.factory import build_forecaster
-from src.registry.registry import get_model, promote, register
+from src.registry.registry import get_model, load_registry, promote, register
 
 
 def _atomic_write_bytes(uri: str, data: bytes) -> None:
@@ -90,6 +90,10 @@ def run_a69_walmart_publish(
     panel_for_err = raw_panel if "family" in raw_panel.columns else raw_panel.assign(
         family=raw_panel["dept"].astype(str) if "dept" in raw_panel.columns else "ALL"
     )
+    if "weight" not in panel_for_err.columns and "is_holiday" in panel_for_err.columns:
+        panel_for_err = panel_for_err.assign(
+            weight=panel_for_err["is_holiday"].fillna(0).astype(int).map(lambda x: 5.0 if x == 1 else 1.0)
+        )
     errors_df, summary = score_forecasts(forecasts, panel_for_err)
     validate_errors_frame(errors_df)
     _atomic_write_parquet(
@@ -136,6 +140,8 @@ def run_a69_walmart_publish(
     )
 
     reg_ver = f"walmart-{model_name}-v1"
+    reg = load_registry()
+    has_other_champion = reg.champion is not None and reg.champion != reg_ver
     try:
         get_model(reg_ver)
     except KeyError:
@@ -147,16 +153,18 @@ def run_a69_walmart_publish(
                 panel_version="walmart/v1",
                 train_end=cutoff.isoformat(),
                 status="challenger",
+                dataset_id="walmart",
                 metrics={
                     k: float(summary[k])
-                    for k in ("wql", "mae", "rmse", "coverage_80")
+                    for k in ("wql", "wape", "mae", "rmse", "coverage_80", "wmae")
                     if k in summary
                 },
                 created_at=now_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
                 notes="dataset_id=walmart; A6.9 champion",
             )
         )
-    promote(reg_ver, reason="A6.9 Walmart holdout champion")
+    if not has_other_champion:
+        promote(reg_ver, reason="A6.9 Walmart holdout champion")
 
     return {"run_id": run_id, "model_version": model_version, "summary": summary}
 
