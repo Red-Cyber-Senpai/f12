@@ -2,7 +2,7 @@ import React from "react";
 
 export function Skeleton({ rows = 3, className = "" }) {
   return (
-    <div className={`space-y-2 ${className}`} aria-busy="true" aria-label="Loading">
+    <div role="status" className={`space-y-2 ${className}`} aria-busy="true" aria-label="Loading">
       {Array.from({ length: rows }).map((_, i) => (
         <div key={i} className="h-4 w-full rounded bg-slate-800/80" />
       ))}

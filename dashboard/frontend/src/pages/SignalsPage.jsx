@@ -104,7 +104,7 @@ export default function SignalsPage({ dataset = "favorita", seriesList, selected
                 <p className="mt-1 text-slate-400">
                   Coverage: <strong className="text-slate-200">{s.coverage_pct.toFixed(1)}%</strong>
                 </p>
-                <p className="text-slate-500">Last date: {s.last_date || "—"}</p>
+                <p className="text-slate-400">Last date: {s.last_date || "—"}</p>
               </div>
             ))}
           </div>

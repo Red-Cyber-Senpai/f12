@@ -47,7 +47,7 @@ export default function Waterfall({
               <div key={`${c.feature}-${idx}`} className="space-y-1 text-xs">
                 <div className="flex justify-between">
                   <span className="text-slate-300">
-                    {c.feature} <span className="text-slate-500">({c.signal_source})</span>
+                    {c.feature} <span className="text-slate-400">({c.signal_source})</span>
                   </span>
                   <span className={`font-mono ${val >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
                     {val >= 0 ? "+" : ""}
