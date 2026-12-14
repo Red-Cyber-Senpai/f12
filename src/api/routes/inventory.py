@@ -15,13 +15,15 @@ router = APIRouter(prefix="/api/v1/inventory", tags=["inventory"])
 def recommendations(
     service_level: float = Query(default=0.95, ge=0.5, le=0.999),
     lead_time_days: int = Query(default=7, ge=1, le=28),
+    lead_time_periods: int | None = Query(default=None, ge=1, le=52),
     limit: int = Query(default=100, ge=1, le=5000),
     dataset: str = Query(default="favorita"),
 ) -> InventoryRecommendationsResponse:
     try:
+        effective_lead = lead_time_periods if lead_time_periods is not None else lead_time_days
         return inventory_service.get_recommendations(
             service_level=service_level,
-            lead_time_days=lead_time_days,
+            lead_time_days=effective_lead,
             limit=limit,
             dataset=dataset,
         )
@@ -33,12 +35,14 @@ def recommendations(
 def summary(
     service_level: float = Query(default=0.95, ge=0.5, le=0.999),
     lead_time_days: int = Query(default=7, ge=1, le=28),
+    lead_time_periods: int | None = Query(default=None, ge=1, le=52),
     dataset: str = Query(default="favorita"),
 ) -> InventorySummaryResponse:
     try:
+        effective_lead = lead_time_periods if lead_time_periods is not None else lead_time_days
         return inventory_service.get_summary(
             service_level=service_level,
-            lead_time_days=lead_time_days,
+            lead_time_days=effective_lead,
             dataset=dataset,
         )
     except (FileNotFoundError, ContractError) as exc:

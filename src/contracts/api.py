@@ -150,6 +150,29 @@ class AdaptationEventItem(BaseModel):
     rollback_of: str | None = None
 
 
+class MetricEntry(BaseModel):
+    value: float | None = None
+    unit: str
+    status: Literal["ok", "unavailable", "not_applicable"]
+    reason: str | None = None
+
+
+class MetricPayload(BaseModel):
+    scope: Literal["latest_run", "backtest_mean", "holdout", "selection"]
+    dataset: str
+    run_id: str | None = None
+    n_series: int
+    n_rows: int
+    metrics: dict[str, MetricEntry]
+
+
+class AvailabilityEnvelope(BaseModel):
+    status: Literal["ok", "unavailable"]
+    reason: str | None = None
+    dataset: str
+    items: list[Any] = []
+
+
 class DatasetSpecItem(BaseModel):
     dataset_id: str
     freq: str

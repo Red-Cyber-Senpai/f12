@@ -24,3 +24,6 @@ integration:
 qa:
 	OMP_NUM_THREADS=1 PYTHONPATH=. pytest -m "not ml" tests/contracts/ tests/api/ tests/e2e/
 	cd dashboard/frontend && npm run build
+
+audit:
+	F12_OFFLINE=1 PYTHONPATH=. .venv/bin/python scripts/track_b/audit_artifacts.py
