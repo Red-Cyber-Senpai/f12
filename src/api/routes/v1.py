@@ -161,10 +161,21 @@ def monitoring_worst_errors(
 def monitoring_series_error(
     series_id: str,
     as_of: str | None = Query(default=None),
+    dataset: str = Query(default="favorita"),
 ) -> dict[str, Any]:
     try:
-        return storage_reader.get_series_error(series_id=unquote(series_id), as_of=as_of)
+        return storage_reader.get_series_error(series_id=unquote(series_id), as_of=as_of, dataset=dataset)
     except (FileNotFoundError, KeyError) as exc:
+        if dataset != "favorita":
+            return {
+                "series_id": unquote(series_id),
+                "dataset": dataset,
+                "status": "unavailable",
+                "reason": str(exc),
+                "wape": None,
+                "wql": None,
+                "mae": None,
+            }
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
@@ -204,8 +215,19 @@ def signals_compare() -> dict[str, Any]:
 def series_signals(
     series_id: str,
     days: int = Query(default=90, ge=1, le=3650),
+    dataset: str = Query(default="favorita"),
 ) -> dict[str, Any]:
     try:
-        return storage_reader.get_series_signals(series_id=unquote(series_id), days=days)
+        if dataset == "favorita":
+            return storage_reader.get_series_signals(series_id=unquote(series_id), days=days)
+        return storage_reader.get_series_signals(series_id=unquote(series_id), days=days, dataset=dataset)
     except (FileNotFoundError, KeyError) as exc:
+        if dataset != "favorita":
+            return {
+                "series_id": unquote(series_id),
+                "dataset": dataset,
+                "status": "unavailable",
+                "reason": str(exc),
+                "points": [],
+            }
         raise HTTPException(status_code=404, detail=str(exc)) from exc

@@ -449,7 +449,23 @@ def get_error_summary(as_of: str | None = None, dataset: str = "favorita") -> di
     }
 
 
-def get_series_error(series_id: str, as_of: str | None = None) -> dict[str, Any]:
+def get_series_error(series_id: str, as_of: str | None = None, dataset: str = "favorita") -> dict[str, Any]:
+    if as_of is None:
+        _, df = _latest_errors_frame(dataset)
+        sub = df[df["series_id"].astype(str) == str(series_id)]
+        if sub.empty:
+            raise KeyError(f"Series '{series_id}' not found in {dataset} errors.")
+        m = compute_metrics(sub)
+        return {
+            "series_id": series_id,
+            "dataset": dataset,
+            "status": "ok",
+            "wql": float(m["wql"]),
+            "mae": float(m["mae"]),
+            "wape": float(m["wape"]),
+            "coverage_80": float(m["coverage_80"]),
+            "volume_class": "medium",
+        }
     root = storage.data_root() / "monitoring" / "errors"
     if not root.exists():
         raise FileNotFoundError("No monitoring errors directory found.")
