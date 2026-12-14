@@ -1,8 +1,8 @@
 import React, { useState } from "react";
 
 const BADGE_STYLE = {
-  low: "bg-slate-700 text-slate-200",
-  medium: "bg-sky-500/20 text-sky-300",
+  low: "bg-zinc-700 text-zinc-200",
+  medium: "bg-amber-500/20 text-amber-300",
   high: "bg-emerald-500/20 text-emerald-300",
 };
 
@@ -27,19 +27,19 @@ export default function ErrorDrilldown({ rows = [] }) {
 
   if (rows.length === 0) {
     return (
-      <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4 text-xs text-slate-400">
+      <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-4 text-xs text-zinc-400">
         No per-series error rows available.
       </div>
     );
   }
 
   return (
-    <div className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-900/50">
-      <div className="border-b border-slate-800 px-4 py-3 text-sm font-semibold text-slate-200">
+    <div className="overflow-x-auto rounded-lg border border-zinc-800 bg-zinc-900/50">
+      <div className="border-b border-zinc-800 px-4 py-3 text-sm font-semibold text-zinc-200">
         Worst-N Series Error Drilldown
       </div>
-      <table className="w-full text-left text-xs text-slate-300">
-        <thead className="border-b border-slate-800 bg-slate-900 text-slate-400">
+      <table className="w-full text-left text-xs text-zinc-300">
+        <thead className="border-b border-zinc-800 bg-zinc-900 text-zinc-400">
           <tr>
             <th className="cursor-pointer px-4 py-2.5" onClick={() => toggleSort("series_id")}>
               Series ID
@@ -62,10 +62,10 @@ export default function ErrorDrilldown({ rows = [] }) {
             </th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-slate-800">
+        <tbody className="divide-y divide-zinc-800">
           {sorted.map((r) => (
-            <tr key={r.series_id} className="hover:bg-slate-800/40">
-              <td className="px-4 py-2 font-mono text-slate-100">{r.series_id}</td>
+            <tr key={r.series_id} className="hover:bg-zinc-800/40">
+              <td className="px-4 py-2 font-mono text-zinc-100">{r.series_id}</td>
               <td className="px-4 py-2">
                 <span
                   className={`rounded px-2 py-0.5 text-[10px] font-medium ${
@@ -75,7 +75,7 @@ export default function ErrorDrilldown({ rows = [] }) {
                   {r.volume_class}
                 </span>
               </td>
-              <td className="px-4 py-2 font-mono text-sky-300">{r.wql.toFixed(4)}</td>
+              <td className="px-4 py-2 font-mono text-amber-300">{r.wql.toFixed(4)}</td>
               <td className="px-4 py-2 font-mono">{(r.wape * 100).toFixed(1)}%</td>
               <td className="px-4 py-2 font-mono">{(r.smape * 100).toFixed(1)}%</td>
               <td className="px-4 py-2 font-mono">{r.mae.toFixed(2)}</td>

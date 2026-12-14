@@ -3,7 +3,7 @@ import React from "react";
 export default function SaliencyStrip({ saliency = [] }) {
   if (!saliency || saliency.length === 0) {
     return (
-      <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4 text-xs text-slate-400">
+      <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-4 text-xs text-zinc-400">
         No foundation-model context saliency rows available for this artifact (v1).
       </div>
     );
@@ -12,12 +12,12 @@ export default function SaliencyStrip({ saliency = [] }) {
   const maxAbs = Math.max(1e-6, ...saliency.map((s) => Math.abs(Number(s.contribution || 0))));
 
   return (
-    <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
+    <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-4">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold text-slate-200">
+        <h3 className="text-sm font-semibold text-zinc-200">
           8-Week Foundation Model Context Saliency
         </h3>
-        <span className="text-[11px] text-slate-400">
+        <span className="text-[11px] text-zinc-400">
           Signed Δ mean-q50 when context week is occluded
         </span>
       </div>
@@ -33,9 +33,9 @@ export default function SaliencyStrip({ saliency = [] }) {
             <div
               key={s.feature}
               style={{ backgroundColor: bg }}
-              className="rounded border border-slate-700/60 p-2 text-center text-xs"
+              className="rounded border border-zinc-700/60 p-2 text-center text-xs"
             >
-              <div className="font-mono text-[10px] text-slate-300">
+              <div className="font-mono text-[10px] text-zinc-300">
                 {s.feature.replace("context_week_", "W")}
               </div>
               <div className="mt-1 font-mono font-semibold text-white">

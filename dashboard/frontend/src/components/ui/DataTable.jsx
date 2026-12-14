@@ -33,11 +33,11 @@ export default function DataTable({ columns = [], rows = [], initialSortKey = nu
   return (
     <div
       tabIndex={0}
-      className="max-w-full overflow-x-auto rounded-lg border border-slate-800 bg-slate-900/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60"
+      className="max-w-full overflow-x-auto rounded-lg border border-zinc-800 bg-zinc-900/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60"
     >
       <table className="w-full border-collapse text-left text-xs">
-        <thead className="sticky top-0 bg-slate-900 text-slate-400">
-          <tr className="border-b border-slate-800">
+        <thead className="sticky top-0 bg-zinc-900 text-zinc-400">
+          <tr className="border-b border-zinc-800">
             {columns.map((col) => {
               const isSorted = sortKey === col.key;
               const ariaSort = isSorted ? (sortAsc ? "ascending" : "descending") : "none";
@@ -52,7 +52,7 @@ export default function DataTable({ columns = [], rows = [], initialSortKey = nu
                     <button
                       type="button"
                       onClick={() => toggleSort(col.key)}
-                      className="inline-flex items-center gap-1 rounded hover:text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60"
+                      className="inline-flex items-center gap-1 rounded hover:text-zinc-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60"
                     >
                       <span>{col.label}</span>
                       {isSorted ? (sortAsc ? "↑" : "↓") : ""}
@@ -65,9 +65,9 @@ export default function DataTable({ columns = [], rows = [], initialSortKey = nu
             })}
           </tr>
         </thead>
-        <tbody className="divide-y divide-slate-800/70 tabular-nums text-slate-200">
+        <tbody className="divide-y divide-zinc-800/70 tabular-nums text-zinc-200">
           {sortedRows.map((row, idx) => (
-            <tr key={row.id || idx} className="hover:bg-slate-800/40">
+            <tr key={row.id || idx} className="hover:bg-zinc-800/40">
               {columns.map((col) => (
                 <td
                   key={col.key}

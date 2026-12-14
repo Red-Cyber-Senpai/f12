@@ -22,7 +22,7 @@ export default function ModelsPage({ dataset = "favorita" }) {
 
   if (loading) {
     return (
-      <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
+      <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-6">
         <Skeleton rows={4} />
       </div>
     );
@@ -38,12 +38,12 @@ export default function ModelsPage({ dataset = "favorita" }) {
   return (
     <div className="space-y-4">
       {pipeline && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-900/50 px-4 py-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-zinc-800 bg-zinc-900/50 px-4 py-3 text-xs">
           <div className="flex items-center gap-2">
-            <span className="font-semibold text-slate-200">Pipeline Manifest ({dataset})</span>
+            <span className="font-semibold text-zinc-200">Pipeline Manifest ({dataset})</span>
             <StatusBadge status={pipeline.ok ? "ok" : "unavailable"} label={pipeline.ok ? "OK" : "Unavailable"} />
           </div>
-          <span className="font-mono text-slate-400">{pipeline.run_id || "—"}</span>
+          <span className="font-mono text-zinc-400">{pipeline.run_id || "—"}</span>
         </div>
       )}
 

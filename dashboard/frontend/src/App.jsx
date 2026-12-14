@@ -1,4 +1,6 @@
 import React, { Suspense, lazy, useEffect, useState } from "react";
+import { AnimatePresence, MotionConfig, motion } from "framer-motion";
+import { Activity, Layers, Package, Radio, Sparkles, TrendingUp } from "lucide-react";
 import { getDatasets, getHealth, getSeries } from "./api/client";
 import AppShell from "./components/ui/AppShell";
 import DatasetSwitch from "./components/ui/DatasetSwitch";
@@ -14,12 +16,12 @@ const MonitoringPage = lazy(() => import("./pages/MonitoringPage"));
 const SignalsPage = lazy(() => import("./pages/SignalsPage"));
 
 const TABS = [
-  { id: "forecast", label: "Forecast Explorer" },
-  { id: "explain", label: "Explainability" },
-  { id: "signals", label: "Signals" },
-  { id: "models", label: "Model Registry" },
-  { id: "monitoring", label: "Drift & Adaptation" },
-  { id: "inventory", label: "Inventory" },
+  { id: "forecast", label: "Forecast Explorer", icon: TrendingUp },
+  { id: "explain", label: "Explainability", icon: Sparkles },
+  { id: "signals", label: "Signals", icon: Radio },
+  { id: "models", label: "Model Registry", icon: Layers },
+  { id: "monitoring", label: "Drift & Adaptation", icon: Activity },
+  { id: "inventory", label: "Inventory", icon: Package },
 ];
 
 function getInitialParam(key, fallback) {
@@ -106,49 +108,61 @@ export default function App() {
   );
 
   return (
-    <AppShell
-      navItems={TABS}
-      activeId={activeTab}
-      onSelectNav={setActiveTab}
-      headerRight={headerRight}
-    >
-      <Suspense fallback={<div className="rounded-lg border border-slate-800 bg-slate-900/50 p-6"><Skeleton rows={5} /></div>}>
-        {activeTab === "forecast" && (
-          <ForecastExplorer
-            dataset={dataset}
-            datasetSpec={activeSpec}
-            seriesList={seriesList}
-            selectedSeries={selectedSeries}
-            onSelectSeries={setSelectedSeries}
-          />
-        )}
-        {activeTab === "explain" && (
-          <ExplainabilityPage
-            dataset={dataset}
-            seriesList={seriesList}
-            selectedSeries={selectedSeries}
-            onSelectSeries={setSelectedSeries}
-          />
-        )}
-        {activeTab === "signals" && (
-          <SignalsPage
-            dataset={dataset}
-            seriesList={seriesList}
-            selectedSeries={selectedSeries}
-            onSelectSeries={setSelectedSeries}
-          />
-        )}
-        {activeTab === "models" && <ModelsPage dataset={dataset} />}
-        {activeTab === "monitoring" && <MonitoringPage dataset={dataset} />}
-        {activeTab === "inventory" && (
-          <InventoryPage
-            dataset={dataset}
-            datasetSpec={activeSpec}
-            selectedSeries={selectedSeries}
-            onSelectSeries={setSelectedSeries}
-          />
-        )}
-      </Suspense>
-    </AppShell>
+    <MotionConfig reducedMotion="user">
+      <AppShell
+        navItems={TABS}
+        activeId={activeTab}
+        onSelectNav={setActiveTab}
+        headerRight={headerRight}
+      >
+        <Suspense fallback={<div className="f12-surface rounded-xl p-6"><Skeleton rows={5} /></div>}>
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={`${dataset}-${activeTab}`}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+            >
+              {activeTab === "forecast" && (
+                <ForecastExplorer
+                  dataset={dataset}
+                  datasetSpec={activeSpec}
+                  seriesList={seriesList}
+                  selectedSeries={selectedSeries}
+                  onSelectSeries={setSelectedSeries}
+                />
+              )}
+              {activeTab === "explain" && (
+                <ExplainabilityPage
+                  dataset={dataset}
+                  seriesList={seriesList}
+                  selectedSeries={selectedSeries}
+                  onSelectSeries={setSelectedSeries}
+                />
+              )}
+              {activeTab === "signals" && (
+                <SignalsPage
+                  dataset={dataset}
+                  seriesList={seriesList}
+                  selectedSeries={selectedSeries}
+                  onSelectSeries={setSelectedSeries}
+                />
+              )}
+              {activeTab === "models" && <ModelsPage dataset={dataset} />}
+              {activeTab === "monitoring" && <MonitoringPage dataset={dataset} />}
+              {activeTab === "inventory" && (
+                <InventoryPage
+                  dataset={dataset}
+                  datasetSpec={activeSpec}
+                  selectedSeries={selectedSeries}
+                  onSelectSeries={setSelectedSeries}
+                />
+              )}
+            </motion.div>
+          </AnimatePresence>
+        </Suspense>
+      </AppShell>
+    </MotionConfig>
   );
 }

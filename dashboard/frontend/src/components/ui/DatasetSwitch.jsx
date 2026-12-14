@@ -1,4 +1,5 @@
 import React from "react";
+import { motion } from "framer-motion";
 
 const DATASETS = [
   { id: "favorita", label: "Favorita", meta: "D · 28d" },
@@ -19,7 +20,7 @@ export default function DatasetSwitch({ dataset = "favorita", onChange }) {
     <div
       role="group"
       aria-label="Dataset selector"
-      className="inline-flex rounded-md border border-slate-700 bg-slate-900 p-0.5"
+      className="inline-flex items-center gap-0.5 rounded-lg border border-zinc-800 bg-zinc-900/90 p-0.5 backdrop-blur-sm"
     >
       {DATASETS.map((ds) => {
         const active = dataset === ds.id;
@@ -29,14 +30,23 @@ export default function DatasetSwitch({ dataset = "favorita", onChange }) {
             type="button"
             onClick={() => handleSelect(ds.id)}
             aria-pressed={active}
-            className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+            className={`relative rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
               active
-                ? "bg-sky-700 text-white"
-                : "text-slate-300 hover:bg-slate-800 hover:text-slate-100"
+                ? "font-semibold text-zinc-950"
+                : "text-zinc-300 hover:bg-zinc-800/70 hover:text-zinc-100"
             }`}
           >
-            <span>{ds.label}</span>
-            <span className={`ml-1.5 text-[10px] ${active ? "text-sky-100" : "text-slate-300"}`}>{ds.meta}</span>
+            {active && (
+              <motion.span
+                layoutId="dataset-pill"
+                transition={{ type: "spring", stiffness: 450, damping: 34 }}
+                className="absolute inset-0 rounded-md bg-white shadow-sm"
+              />
+            )}
+            <span className="relative z-10">{ds.label}</span>
+            <span className={`relative z-10 ml-1.5 text-[10px] ${active ? "text-zinc-700" : "text-zinc-400"}`}>
+              {ds.meta}
+            </span>
           </button>
         );
       })}
