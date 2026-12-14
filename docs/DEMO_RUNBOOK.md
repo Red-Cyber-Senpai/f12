@@ -72,3 +72,15 @@ OMP_NUM_THREADS=1 PYTHONPATH=. .venv/bin/pytest -m "not ml" tests/api/ tests/com
 .venv/bin/locust -f tests/load/locustfile.py --headless -u 15 -r 5 -t 20s --host http://127.0.0.1:8000
 ```
 - Exercises `favorita` (`D`, 28d) and `walmart` (`W-FRI`, 13w) across `/datasets`, `/series`, `/forecast`, `/monitoring/errors`, `/monitoring/errors/by-tier`, `/explain`, `/inventory/summary`, and `/signals/compare`.
+
+
+## v4 Release Notes & Verification
+
+- **Shared Chart Layer:** `ForecastChart` / `ChartFrame` / `TimeSeriesTooltip` with single hover cursor, single cutoff `ReferenceLine` + forecast-zone `ReferenceArea`, and frequency-aware (`D` vs `W-FRI`) formatting.
+- **Metric & Availability Envelopes:** `MetricPayload` (`status`: `ok | unavailable | not_applicable`, explicit `reason`) and `AvailabilityEnvelope` on `/api/v1/monitoring/errors`, `/api/v1/models`, and `/api/v1/signals/ablation`.
+- **Weekly Inventory:** `/api/v1/inventory/*` supports `lead_time_periods` (alongside backwards-compatible `lead_time_days`).
+- **Shareable URLs:** `?dataset=<favorita|walmart>&tab=<tab>&series=<series_id>` and `?view=ui-kit`.
+- **Verification Commands:**
+  - `PATH="$PWD/.venv/bin:$PATH" F12_OFFLINE=1 make audit`
+  - `PATH="$PWD/.venv/bin:$PATH" F12_OFFLINE=1 make qa`
+  - `gitleaks detect --source . --redact --no-banner`
