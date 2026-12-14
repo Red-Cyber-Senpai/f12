@@ -40,16 +40,31 @@ def _parse_cutoffs(cutoffs_arg: str | None) -> list[date]:
 
 
 def run_adapter_ablation_publish(
-    panel_version: str = "v2",
+    dataset: str = "favorita",
+    panel_version: str | None = None,
     cutoffs: Sequence[date] | None = None,
     study: str = "p5",
     base_model: str = "timesfm",
-    cache_dir: str = "f12://experiments/p1_backtest/forecasts",
-    horizon: int = HORIZON,
+    cache_dir: str | None = None,
+    horizon: int | None = None,
     max_series: int | None = None,
 ) -> list[Path]:
     """Fit Adapter v2 with each signal source dropped and publish C5 error parquets."""
-    panel_path = resolve_uri(f"f12://processed/panel/{panel_version}/panel.parquet")
+    from src.contracts.dataset import get_spec
+
+    spec = get_spec(dataset)
+    resolved_horizon = int(horizon or spec.horizon)
+    if dataset == "walmart":
+        panel_uri = "f12://processed/panel/walmart/v1/panel.parquet"
+        resolved_cache = cache_dir or "f12://experiments/walmart/forecasts"
+        default_cutoffs = list(BACKTEST_CUTOFFS_EXT)
+    else:
+        pv = panel_version or "v2"
+        panel_uri = f"f12://processed/panel/{pv}/panel.parquet"
+        resolved_cache = cache_dir or "f12://experiments/p1_backtest/forecasts"
+        default_cutoffs = list(BACKTEST_CUTOFFS_EXT)
+
+    panel_path = resolve_uri(panel_uri)
     panel = pd.read_parquet(panel_path)
     panel["_date"] = pd.to_datetime(panel["date"]).dt.date
 
@@ -58,8 +73,8 @@ def run_adapter_ablation_publish(
         series_ids = sorted(panel["series_id"].unique().tolist())[:max_series]
         panel = panel[panel["series_id"].isin(series_ids)].copy()
 
-    cutoff_list = sorted(pd.Timestamp(c).date() for c in (cutoffs or BACKTEST_CUTOFFS_EXT))
-    p1_root = resolve_uri(cache_dir)
+    cutoff_list = sorted(pd.Timestamp(c).date() for c in (cutoffs or default_cutoffs))
+    p1_root = resolve_uri(resolved_cache)
 
     cached_base: dict[date, pd.DataFrame] = {}
     for c_date in cutoff_list:
@@ -79,7 +94,7 @@ def run_adapter_ablation_publish(
         for idx, c_date in enumerate(cutoff_list):
             obs_panel = panel[panel["_date"] <= c_date].drop(columns=["_date"])
             inf_panel = mask_panel_for_inference(
-                panel.drop(columns=["_date"]), cutoff=c_date, horizon=horizon
+                panel.drop(columns=["_date"]), cutoff=c_date, horizon=resolved_horizon
             )
             raw_fc = cached_base[c_date]
 
@@ -91,7 +106,7 @@ def run_adapter_ablation_publish(
                 )
                 adapter = CovariateResidualAdapter(
                     version=f"{base_model}-abl-{src_label}",
-                    horizon=horizon,
+                    horizon=resolved_horizon,
                     dropped_signal_sources=dropped,
                     mode="v2",
                 )
@@ -100,7 +115,7 @@ def run_adapter_ablation_publish(
                 pred_fc = adapter.predict(
                     inf_panel,
                     cutoff=c_date,
-                    horizon=horizon,
+                    horizon=resolved_horizon,
                     series_ids=series_ids,
                     base_forecasts=raw_fc,
                 )
@@ -120,15 +135,17 @@ def run_adapter_ablation_publish(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Publish drop-one-source C5 error frames (A5.1).")
-    parser.add_argument("--panel-version", default="v2", choices=["v1", "v2"])
+    parser.add_argument("--dataset", default="favorita", choices=["favorita", "walmart"])
+    parser.add_argument("--panel-version", default=None, choices=["v1", "v2"])
     parser.add_argument("--cutoffs", default="ext", help="'ext' or comma-separated YYYY-MM-DD.")
     parser.add_argument("--study", default="p5")
     parser.add_argument("--base-model", default="timesfm")
-    parser.add_argument("--cache-dir", default="f12://experiments/p1_backtest/forecasts")
+    parser.add_argument("--cache-dir", default=None)
     parser.add_argument("--max-series", type=int, default=None)
     args = parser.parse_args()
 
     paths = run_adapter_ablation_publish(
+        dataset=args.dataset,
         panel_version=args.panel_version,
         cutoffs=_parse_cutoffs(args.cutoffs),
         study=args.study,
