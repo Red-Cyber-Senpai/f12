@@ -59,4 +59,11 @@ def validate_pipeline_manifest(data: PipelineManifest | dict[str, Any]) -> None:
             raise ContractError(f"Pipeline stage {idx} must be a dict.")
         for sk in ("name", "status", "returncode", "duration_s", "retries"):
             if sk not in st:
-                raise ContractError(f"Pipeline stage {idx} missing field '{sk}'.")
+                raise ContractError(f"Pipeline stage {idx} missing field: '{sk}'")
+
+
+def pipeline_manifest_uri(dataset: str = "favorita") -> str:
+    """Return dataset-scoped pipeline manifest URI (with legacy Favorita path)."""
+    if dataset == "favorita":
+        return "f12://monitoring/pipeline/last_run.json"
+    return f"f12://monitoring/pipeline/{dataset}/last_run.json"

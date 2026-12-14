@@ -22,7 +22,8 @@ from src.contracts.dataset import (
     predictions_latest_uri,
     resolve_dataset_uri,
 )
-from src.contracts.pipeline import validate_pipeline_manifest
+from src.contracts.pipeline import pipeline_manifest_uri, validate_pipeline_manifest
+from src.evaluation.metric_registry import build_metric_payload
 from src.evaluation.diagnostics import is_december_fold, volume_tier_breakdown
 from src.evaluation.hierarchy import compute_hierarchy_metrics
 from src.evaluation.metrics import compute_metrics
@@ -386,6 +387,10 @@ def get_models(dataset: str = "favorita") -> dict[str, Any]:
         "schema_version": reg.get("schema_version", 1),
         "champion": champs[-1] if champs else (reg.get("champion") if dataset == "favorita" else None),
         "models": filtered,
+        "status": "ok" if filtered else "unavailable",
+        "reason": None if filtered else "empty_for_dataset",
+        "dataset": dataset,
+        "items": filtered,
     }
 
 
@@ -438,6 +443,9 @@ def get_error_summary(as_of: str | None = None, dataset: str = "favorita") -> di
         "coverage_80": cov_80,
         "wape": wape_val,
         "smape": smape_val,
+        "metric_payload": build_metric_payload(
+            df, dataset=dataset, scope="latest_run", run_id=as_of_stem
+        ).model_dump(),
     }
 
 
